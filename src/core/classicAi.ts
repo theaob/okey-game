@@ -1,6 +1,6 @@
 import { chooseDiscard } from "./ai";
 import { bestMelds } from "./analyze";
-import { ClassicRound, finishingDiscards } from "./classic";
+import { ClassicRound, finishingDiscard } from "./classic";
 import { Face, Tile, faceOf, isWild } from "./tile";
 
 /** How close a hand is to going out: tiles already in melds, or in pairs when chasing seven pairs. */
@@ -38,15 +38,15 @@ export function playClassicAiTurn(r: ClassicRound, p: number): void {
     const rack = r.racks[p]!;
     let take = false;
     if (top) {
-      if (isWild(top, r.okey) || finishingDiscards([...rack, top], r.okey).length) take = true;
+      if (isWild(top, r.okey) || finishingDiscard([...rack, top], r.okey)) take = true;
       else take = handQuality([...rack, top], r.okey) > handQuality(rack, r.okey) + 1;
     }
     if (!(take && r.drawFromDiscard(p).ok)) r.drawFromPile(p);
   }
   if (r.phase !== "discard" || r.current !== p) return;
   const rack = r.racks[p]!;
-  const out = finishingDiscards(rack, r.okey);
-  if (out.length && r.finishWith(p, out[0]!).ok) return;
+  const out = finishingDiscard(rack, r.okey);
+  if (out && r.finishWith(p, out).ok) return;
   r.discard(p, classicDiscard(rack, r.okey));
 }
 

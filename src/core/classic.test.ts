@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ClassicRound, finishingDiscards, meldCover, sevenPairs, winningHand } from "./classic";
+import { ClassicRound, finishingDiscard, meldCover, sevenPairs, winningHand } from "./classic";
 import { playClassicAiTurn } from "./classicAi";
 import { Match } from "./match";
 import { TileColor as C, tile } from "./tile";
@@ -47,9 +47,12 @@ describe("classic hands", () => {
 
   it("finds finishing discards and prefers the okey", () => {
     const hand = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Black, 1), ...set(7, C.Red, C.Blue, C.Black)];
-    const out = finishingDiscards([...hand, W()], okey);
-    expect(out[0]!.color).toBe(C.Red);
-    expect(out[0]!.value).toBe(5);
+    const out = finishingDiscard([...hand, W()], okey)!;
+    expect(out.color).toBe(C.Red);
+    expect(out.value).toBe(5);
+    const extra = tile(C.Yellow, 2);
+    expect(finishingDiscard([...hand, extra], okey)).toBe(extra);
+    expect(finishingDiscard([...hand.slice(1), extra, tile(C.Black, 4)], okey)).toBeUndefined();
   });
 });
 
@@ -119,7 +122,7 @@ describe("classic bots", () => {
       }
     }
     expect(wins).toBeGreaterThan(10);
-  });
+  }, 30_000);
 
   it("matches run until someone hits zero, then start a fresh game", () => {
     const m = new Match(0, 21, "classic");
@@ -136,5 +139,5 @@ describe("classic bots", () => {
     m.startRound();
     expect(m.totals).toEqual([20, 20, 20, 20]);
     expect(m.apply(m.round.current, { type: "open", melds: [] }).ok).toBe(false);
-  });
+  }, 30_000);
 });

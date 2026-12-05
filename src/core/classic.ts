@@ -56,11 +56,17 @@ export function sevenPairs(tiles: Tile[], okey: Face): Tile[][] | null {
   return pairs.length === 7 && pairs.every((p) => isPair(p, okey)) ? pairs : null;
 }
 
-/**
- * Split every tile into sets and runs, or return null. Exhaustive search
- * that always places the lowest remaining real tile first.
- */
+/** Split every tile into sets and runs, or return null. */
 export function meldCover(tiles: Tile[], okey: Face): Tile[][] | null {
+  return coverSearch(tiles, okey, 0)?.melds ?? null;
+}
+
+/**
+ * Exhaustive search that always places the lowest remaining real tile first,
+ * remembering dead ends. With skips = 1 it may leave one tile out, which finds
+ * the finishing discard of a 15-tile rack in a single pass.
+ */
+function coverSearch(tiles: Tile[], okey: Face, skips: number): { melds: Tile[][]; skipped: Tile | null } | null {
   const wilds = tiles.filter((t) => isWild(t, okey));
   const byKey = new Map<string, Tile[]>();
   for (const t of tiles) {
@@ -72,6 +78,22 @@ export function meldCover(tiles: Tile[], okey: Face): Tile[][] | null {
   for (const [k, ts] of byKey) counts.set(k, ts.length);
   const order = [...byKey.keys()].sort();
   const has = (k: string) => (counts.get(k) ?? 0) > 0;
+
+  // Quick reject: a tile with no real partner within reach needs two wilds
+  // in its meld, and two wilds can carry at most two such tiles.
+  let isolated = 0;
+  for (const k of order) {
+    const [c, v] = k.split("-").map(Number) as [number, number];
+    const near = (v === 1 ? [1, 14] : [v]).some((pos) =>
+      [-2, -1, 1, 2].some((d) => {
+        const q = pos + d;
+        return q >= 1 && q <= 14 && has(`${c}-${q === 14 ? 1 : q}`) && (q === 14 ? 1 : q) !== v;
+      }),
+    );
+    const set = [0, 1, 2, 3].some((x) => x !== c && has(`${x}-${v}`));
+    if (!near && !set) isolated += counts.get(k)!;
+  }
+  if (skips === 0 && isolated > 0 && (wilds.length < 2 || isolated > wilds.length)) return null;
 
   type Cand = (string | null)[];
   const chosen: Cand[] = [];
@@ -128,10 +150,15 @@ export function meldCover(tiles: Tile[], okey: Face): Tile[][] | null {
     return out;
   };
 
+  let skipsLeft = skips;
+  let skippedKey: string | null = null;
+  const dead = new Set<string>();
   const dfs = (idx: number): boolean => {
     if (--budget < 0) return false;
     while (idx < order.length && counts.get(order[idx]!)! === 0) idx++;
     if (idx >= order.length) return true;
+    const memo = `${idx}|${wildsLeft}|${skipsLeft}|${order.slice(idx).map((x) => counts.get(x)).join("")}`;
+    if (dead.has(memo)) return false;
     const k = order[idx]!;
     for (const cand of candidatesFor(k)) {
       // Each key may appear once per candidate; check stock.
@@ -147,21 +174,39 @@ export function meldCover(tiles: Tile[], okey: Face): Tile[][] | null {
       wildsLeft += need;
       for (const [x, n] of use) counts.set(x, counts.get(x)! + n);
     }
+    if (skipsLeft > 0) {
+      skipsLeft--;
+      skippedKey = k;
+      counts.set(k, counts.get(k)! - 1);
+      if (dfs(idx)) return true;
+      counts.set(k, counts.get(k)! + 1);
+      skippedKey = null;
+      skipsLeft++;
+    }
+    dead.add(memo);
     return false;
   };
   if (!dfs(0)) return null;
 
   const pool = new Map([...byKey].map(([k, ts]) => [k, [...ts]]));
   const wildPool = [...wilds];
+  let skipped = skippedKey ? pool.get(skippedKey)!.pop()! : null;
   const melds = chosen.map((cand) => cand.map((k) => (k ? pool.get(k)!.pop()! : wildPool.pop()!)));
-  // Spare wilds extend any meld that can take them.
+  // Spare wilds extend any meld that can take them, or are the one left out.
   for (const w of wildPool) {
     const m = melds.find((g) => meldValue([...g, w], okey) >= 0 || meldValue([w, ...g], okey) >= 0);
-    if (!m) return null;
+    if (!m) {
+      if (skips > 0 && !skipped) {
+        skipped = w;
+        continue;
+      }
+      return null;
+    }
     if (meldValue([...m, w], okey) >= 0) m.push(w);
     else m.unshift(w);
   }
-  return melds.every((m) => meldValue(m, okey) >= 0) ? melds : null;
+  if (skips > 0 && !skipped) return null;
+  return melds.every((m) => meldValue(m, okey) >= 0) ? { melds, skipped } : null;
 }
 
 /** How a 14-tile hand wins, preferring the higher scoring seven pairs. */
@@ -173,19 +218,23 @@ export function winningHand(tiles: Tile[], okey: Face): { pairs: boolean; groups
   return melds ? { pairs: false, groups: melds } : null;
 }
 
-/** Tiles whose discard leaves a winning hand; wilds first since they score double. */
-export function finishingDiscards(rack: Tile[], okey: Face): Tile[] {
-  if (rack.length !== HAND + 1) return [];
+/**
+ * A tile whose discard leaves a winning hand, or undefined. An okey comes
+ * first since finishing with it scores double, then seven pairs, then melds.
+ */
+export function finishingDiscard(rack: Tile[], okey: Face): Tile | undefined {
+  if (rack.length !== HAND + 1) return undefined;
+  const wild = rack.find((t) => isWild(t, okey));
+  if (wild && winningHand(rack.filter((x) => x !== wild), okey)) return wild;
   const seen = new Set<string>();
-  const out: Tile[] = [];
-  const ordered = [...rack.filter((t) => isWild(t, okey)), ...rack.filter((t) => !isWild(t, okey))];
-  for (const t of ordered) {
-    const k = isWild(t, okey) ? "wild" : (t.falseJoker ? "fj" : keyOf(t));
-    if (seen.has(k)) continue;
+  for (const t of rack) {
+    const k = keyOf(faceOf(t, okey));
+    if (isWild(t, okey) || seen.has(k)) continue;
     seen.add(k);
-    if (winningHand(rack.filter((x) => x !== t), okey)) out.push(t);
+    if (sevenPairs(rack.filter((x) => x !== t), okey)) return t;
   }
-  return out;
+  const res = coverSearch(rack, okey, 1);
+  return res?.skipped ?? undefined;
 }
 
 export class ClassicRound {

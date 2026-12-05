@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { bestMelds, bestPairs } from "../core/analyze";
-import { finishingDiscards } from "../core/classic";
+import { finishingDiscard } from "../core/classic";
 import type { GameMode } from "../core/match";
 import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
@@ -168,7 +168,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.myTurn("discard")) return;
     if (this.classic) {
       // Go out, throwing an okey when possible since that scores double.
-      const t = finishingDiscards([...this.tiles.values()], v.okey)[0];
+      const t = finishingDiscard([...this.tiles.values()], v.okey);
       if (t) this.ctl.act({ type: "finish", id: t.id });
       return;
     }
@@ -360,7 +360,7 @@ export class GameScene extends Phaser.Scene {
     if (!v) return;
     const can = this.myTurn("discard");
     if (this.classic) {
-      const ready = can && finishingDiscards([...this.tiles.values()], v.okey).length > 0;
+      const ready = can && !!finishingDiscard([...this.tiles.values()], v.okey);
       this.openBtn.setLabel(ready ? "FINISH!" : "FINISH", ready);
       return;
     }
