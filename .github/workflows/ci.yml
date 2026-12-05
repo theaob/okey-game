@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  # Room server baked into the APK. Override with the VITE_SERVER_URL repository variable.
+  VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL || 'wss://okey.onurbaykal.com' }}
+
 jobs:
   test-and-apk:
     runs-on: ubuntu-latest
@@ -30,3 +34,15 @@ jobs:
         with:
           name: okey-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  live-server:
+    # Checks the hosted server the APK talks to. Separate job so an outage never blocks the APK.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run smoke -- "$VITE_SERVER_URL"

@@ -72,6 +72,11 @@ VITE_SERVER_URL=wss://your-server.example npm run build && npx cap sync android
 
 Health check: `GET /health`.
 
+The hosted server is `wss://okey.onurbaykal.com`. CI builds the APK against it
+(override with the `VITE_SERVER_URL` repository variable) and its `live-server`
+job checks it with `npm run smoke -- wss://okey.onurbaykal.com`, which hits
+`/health` and creates a room over WebSocket.
+
 ## Coins, unlockables and gifts
 
 Everything is cosmetic and never affects who wins.
