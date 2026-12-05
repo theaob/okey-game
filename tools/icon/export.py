@@ -8,8 +8,8 @@ ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__),"..",".."))
 RES=os.path.join(ROOT,"android/app/src/main/res")
 bg,fg=icon(); bgi,fgi=bg.im,fg.im
 comp=bgi.copy(); comp.alpha_composite(fgi)
-# themed (monochrome) layer: tile silhouettes with the front 7 cut out
-cut={rgba(P[k])[:3] for k in ("ink","blue")}
+# themed (monochrome) layer: tile silhouettes with the 7s and dots cut out
+cut={rgba(P[k])[:3] for k in ("ink","red","redS","yel","yelS","blue","blueS","woodDeep")}
 mono=Image.new("RGBA",(N,N),(0,0,0,0)); mp=mono.load(); fp=fgi.load()
 for y in range(N):
     for x in range(N):
