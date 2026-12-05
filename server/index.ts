@@ -1,0 +1,27 @@
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { WebSocketServer } from "ws";
+import { Lobby, Session } from "./rooms";
+
+const PORT = Number(process.env.PORT ?? 8787);
+const lobby = new Lobby();
+
+const http = createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, rooms: lobby.rooms.size }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+
+const wss = new WebSocketServer({ server: http, maxPayload: 16 * 1024 });
+wss.on("connection", (ws) => {
+  const session = new Session(lobby, { send: (m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)) }, () =>
+    randomBytes(12).toString("hex"),
+  );
+  ws.on("message", (data) => session.receive(String(data)));
+  ws.on("close", () => session.leave());
+});
+
+http.listen(PORT, () => console.log(`okey server listening on :${PORT}`));

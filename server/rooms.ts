@@ -1,0 +1,240 @@
+import { Match } from "../src/core/match";
+import { PLAYERS } from "../src/core/okey101";
+import { viewFor } from "../src/core/view";
+import {
+  BOT_DELAY_MS, ClientMsg, DROPPED_DELAY_MS, NEXT_ROUND_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
+} from "../src/net/protocol";
+
+/** Anything that can receive messages (a WebSocket in production, a stub in tests). */
+export interface Conn {
+  send(msg: ServerMsg): void;
+}
+
+interface Seat {
+  token: string;
+  name: string;
+  conn: Conn | null;
+  bot: boolean;
+}
+
+const BOT_NAMES = ["BOT ARDA", "BOT DENIZ", "BOT EFE", "BOT IPEK"];
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export interface Timers {
+  set(fn: () => void, ms: number): unknown;
+  clear(h: unknown): void;
+  now(): number;
+}
+
+export const realTimers: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  now: () => Date.now(),
+};
+
+export class Room {
+  seats: (Seat | null)[] = Array(PLAYERS).fill(null);
+  host = "";
+  match: Match | null = null;
+  private timer: unknown = null;
+  private deadline: number | null = null;
+
+  constructor(readonly code: string, private timers: Timers, private onEmpty: (r: Room) => void) {}
+
+  seatOf(token: string): number {
+    return this.seats.findIndex((s) => s?.token === token);
+  }
+
+  join(token: string, name: string, conn: Conn): string | null {
+    let i = this.seatOf(token);
+    if (i < 0) {
+      if (this.match) return "game already started";
+      i = this.seats.findIndex((s) => s === null);
+      if (i < 0) return "room is full";
+      this.seats[i] = { token, name, conn, bot: false };
+      if (!this.host) this.host = token;
+    } else {
+      // Reconnect: take the seat back from the bot.
+      const s = this.seats[i]!;
+      s.conn = conn;
+      s.bot = false;
+      s.name = name;
+    }
+    this.schedule();
+    this.broadcast();
+    return null;
+  }
+
+  disconnect(token: string): void {
+    const i = this.seatOf(token);
+    if (i < 0) return;
+    if (!this.match) {
+      this.seats[i] = null;
+      if (this.host === token) this.host = this.seats.find((s) => s && !s.bot)?.token ?? "";
+    } else {
+      this.seats[i]!.conn = null;
+    }
+    if (!this.seats.some((s) => s && !s.bot && s.conn)) {
+      this.timers.clear(this.timer);
+      this.onEmpty(this);
+      return;
+    }
+    this.schedule();
+    this.broadcast();
+  }
+
+  start(token: string): string | null {
+    if (token !== this.host) return "only the host can start";
+    if (this.match) return "already started";
+    let b = 0;
+    for (let i = 0; i < PLAYERS; i++)
+      if (!this.seats[i]) this.seats[i] = { token: `bot-${i}`, name: BOT_NAMES[b++]!, conn: null, bot: true };
+    this.match = new Match(Math.floor(Math.random() * PLAYERS));
+    this.schedule();
+    this.broadcast();
+    return null;
+  }
+
+  handle(token: string, msg: ClientMsg): string | null {
+    const seat = this.seatOf(token);
+    if (seat < 0) return "not in this room";
+    switch (msg.t) {
+      case "start":
+        return this.start(token);
+      case "act": {
+        if (!this.match) return "game not started";
+        let res;
+        try {
+          res = this.match.apply(seat, msg.action);
+        } catch {
+          return "bad action";
+        }
+        if (!res.ok) return res.error;
+        this.broadcast();
+        this.schedule();
+        return null;
+      }
+      case "next":
+        if (!this.match?.over) return "round not over";
+        this.nextRound();
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  private nextRound(): void {
+    this.match!.startRound();
+    this.schedule();
+    this.broadcast();
+  }
+
+  /** Arrange who acts next: bots, dropped players, turn timeouts, next round. */
+  private schedule(): void {
+    this.timers.clear(this.timer);
+    this.timer = null;
+    this.deadline = null;
+    const m = this.match;
+    if (!m) return;
+    if (m.over) {
+      this.timer = this.timers.set(() => this.nextRound(), NEXT_ROUND_MS);
+      return;
+    }
+    const cur = m.round.current;
+    const s = this.seats[cur]!;
+    const delay = s.bot ? BOT_DELAY_MS : !s.conn ? DROPPED_DELAY_MS : TURN_MS;
+    if (!s.bot && s.conn) this.deadline = this.timers.now() + TURN_MS;
+    this.timer = this.timers.set(() => {
+      m.playBot(cur);
+      this.schedule();
+      this.broadcast();
+    }, delay);
+  }
+
+  summary(): (SeatSummary | null)[] {
+    return this.seats.map((s) => s && { name: s.name, bot: s.bot, connected: s.bot || !!s.conn, host: s.token === this.host });
+  }
+
+  broadcast(): void {
+    const seats = this.summary();
+    const info = {
+      names: this.seats.map((s) => s?.name ?? ""),
+      bots: this.seats.map((s) => !!s?.bot),
+      connected: this.seats.map((s) => !!s && (s.bot || !!s.conn)),
+    };
+    this.seats.forEach((s, i) => {
+      if (!s?.conn) return;
+      s.conn.send({ t: "room", code: this.code, seats, you: i, started: !!this.match });
+      if (this.match) s.conn.send({ t: "state", view: viewFor(this.match.round, i, info, this.match.info(this.deadline)) });
+    });
+  }
+}
+
+export class Lobby {
+  rooms = new Map<string, Room>();
+  constructor(private timers: Timers = realTimers) {}
+
+  create(): Room {
+    let code: string;
+    do {
+      code = Array.from({ length: ROOM_CODE_LEN }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
+    } while (this.rooms.has(code));
+    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code));
+    this.rooms.set(code, room);
+    return room;
+  }
+
+  get(code: string): Room | undefined {
+    return this.rooms.get(code.toUpperCase().trim());
+  }
+}
+
+/** One client connection's session: routes messages to its room. */
+export class Session {
+  token = "";
+  name = "PLAYER";
+  room: Room | null = null;
+  constructor(private lobby: Lobby, private conn: Conn, private makeToken: () => string) {}
+
+  receive(raw: string): void {
+    let msg: ClientMsg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return this.conn.send({ t: "error", msg: "bad message" });
+    }
+    const err = this.route(msg);
+    if (err) this.conn.send({ t: "error", msg: err });
+  }
+
+  private route(msg: ClientMsg): string | null {
+    if (msg.t === "hello") {
+      this.token = typeof msg.token === "string" && /^[a-z0-9]{16,40}$/.test(msg.token) ? msg.token : this.makeToken();
+      this.name = String(msg.name ?? "").toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10) || "PLAYER";
+      this.conn.send({ t: "welcome", token: this.token });
+      return null;
+    }
+    if (!this.token) return "say hello first";
+    if (msg.t === "create" || msg.t === "join") {
+      if (this.room) this.leave();
+      const room = msg.t === "create" ? this.lobby.create() : this.lobby.get(String(msg.code ?? ""));
+      if (!room) return "room not found";
+      const err = room.join(this.token, this.name, this.conn);
+      if (err) return err;
+      this.room = room;
+      return null;
+    }
+    if (msg.t === "leave") {
+      this.leave();
+      this.conn.send({ t: "left" });
+      return null;
+    }
+    if (!this.room) return "not in a room";
+    return this.room.handle(this.token, msg);
+  }
+
+  leave(): void {
+    this.room?.disconnect(this.token);
+    this.room = null;
+  }
+}
