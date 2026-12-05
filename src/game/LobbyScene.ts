@@ -14,14 +14,17 @@ function domInput(scene: Phaser.Scene, x: number, y: number, w: number, placehol
   el.autocomplete = "off";
   el.spellcheck = false;
   Object.assign(el.style, {
-    position: "fixed", font: "bold 16px monospace", textTransform: "uppercase", textAlign: "center",
+    position: "fixed", font: "bold 16px monospace", letterSpacing: "0.15em", textTransform: "uppercase", textAlign: "center",
     background: PAL.ivory, color: PAL.ink, border: `3px solid ${PAL.ink}`, borderRadius: "0",
     boxShadow: `inset 0 -4px 0 ${PAL.ivoryShade}`, outline: "none", padding: "4px 0",
   });
   const place = () => {
     const r = scene.game.canvas.getBoundingClientRect();
     const k = r.width / GAME_W;
-    Object.assign(el.style, { left: `${r.left + (x - w / 2) * k}px`, top: `${r.top + (y - 9) * k}px`, width: `${w * k}px`, height: `${18 * k}px` });
+    Object.assign(el.style, {
+      left: `${r.left + (x - w / 2) * k}px`, top: `${r.top + (y - 13) * k}px`,
+      width: `${w * k}px`, height: `${26 * k}px`, fontSize: `${Math.round(12 * k)}px`, boxSizing: "border-box",
+    });
   };
   place();
   document.body.appendChild(el);
@@ -47,20 +50,20 @@ export class LobbyScene extends Phaser.Scene {
   create() {
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     makeLabel(this, GAME_W / 2, 60, "PLAY ONLINE", PAL.gold, 3);
-    makeButton(this, 22, 10, 36, "BACK", () => this.exit());
-    this.msg = makeLabel(this, GAME_W / 2, 470, " ", PAL.ivory);
+    makeButton(this, 32, 18, 58, "BACK", () => this.exit());
+    this.msg = makeLabel(this, GAME_W / 2, 470, " ", PAL.white);
     this.roomObjs = [];
     this.showEntry();
   }
 
   private showEntry() {
     const name = localStorage.getItem("okey.name") ?? "";
-    this.entry.push(makeLabel(this, GAME_W / 2, 110, "YOUR NICKNAME", PAL.ivoryShade));
-    const nameEl = domInput(this, GAME_W / 2, 128, 140, "NICKNAME", name, 10);
-    this.entry.push(makeButton(this, GAME_W / 2, 170, 150, "CREATE ROOM", () => this.go(nameEl.value, null)));
-    this.entry.push(makeLabel(this, GAME_W / 2, 212, "OR JOIN WITH A CODE", PAL.ivoryShade));
-    const codeEl = domInput(this, GAME_W / 2, 230, 80, "CODE", "", 4);
-    this.entry.push(makeButton(this, GAME_W / 2, 270, 150, "JOIN ROOM", () => this.go(nameEl.value, codeEl.value)));
+    this.entry.push(makeLabel(this, GAME_W / 2, 106, "YOUR NICKNAME", PAL.hint));
+    const nameEl = domInput(this, GAME_W / 2, 130, 180, "NICKNAME", name, 10);
+    this.entry.push(makeButton(this, GAME_W / 2, 176, 200, "CREATE ROOM", () => this.go(nameEl.value, null)));
+    this.entry.push(makeLabel(this, GAME_W / 2, 226, "OR JOIN WITH A CODE", PAL.hint));
+    const codeEl = domInput(this, GAME_W / 2, 252, 110, "CODE", "", 4);
+    this.entry.push(makeButton(this, GAME_W / 2, 298, 200, "JOIN ROOM", () => this.go(nameEl.value, codeEl.value)));
     this.inputs = [nameEl, codeEl];
   }
 
@@ -95,25 +98,25 @@ export class LobbyScene extends Phaser.Scene {
     for (const o of this.roomObjs) o.destroy();
     this.roomObjs = [];
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.roomObjs.push(o), o);
-    add(makeLabel(this, GAME_W / 2, 104, "ROOM CODE", PAL.ivoryShade));
-    add(makeLabel(this, GAME_W / 2, 126, r.code, PAL.white, 4));
-    add(makeLabel(this, GAME_W / 2, 152, "SHARE IT WITH FRIENDS", PAL.ivoryShade));
+    add(makeLabel(this, GAME_W / 2, 100, "ROOM CODE", PAL.hint));
+    add(makeLabel(this, GAME_W / 2, 126, r.code, PAL.white, 5));
+    add(makeLabel(this, GAME_W / 2, 154, "SHARE WITH FRIENDS", PAL.hint));
     r.seats.forEach((s, i) => {
-      const y = 190 + i * 30;
-      add(this.add.image(GAME_W / 2, y, panelTexture(this, 180, 24, i === r.you ? "#6a4a2a" : "#4a3a5a")));
-      const label = s ? `${s.name}${s.host ? " (HOST)" : ""}${i === r.you ? " - YOU" : ""}` : "EMPTY - BOT WILL PLAY";
-      add(makeLabel(this, GAME_W / 2, y, label, s ? PAL.ivory : PAL.ivoryShade));
+      const y = 192 + i * 34;
+      add(this.add.image(GAME_W / 2, y, panelTexture(this, 250, 30, i === r.you ? "#6a4a2a" : "#4a3a5a")));
+      const label = s ? `${s.name}${s.host ? " - HOST" : ""}` : "EMPTY: BOT";
+      add(makeLabel(this, GAME_W / 2, y, label, i === r.you ? PAL.gold : s ? PAL.white : PAL.hint));
     });
     const host = r.seats[r.you]?.host;
-    if (host) add(makeButton(this, GAME_W / 2, 330, 150, "START GAME", () => this.ctl?.start()));
-    else add(makeLabel(this, GAME_W / 2, 330, "WAITING FOR THE HOST", PAL.gold));
-    add(makeButton(this, GAME_W / 2, 366, 150, "LEAVE ROOM", () => this.exit(), true));
+    if (host) add(makeButton(this, GAME_W / 2, 350, 200, "START GAME", () => this.ctl?.start()));
+    else add(makeLabel(this, GAME_W / 2, 350, "WAITING FOR HOST", PAL.gold));
+    add(makeButton(this, GAME_W / 2, 392, 200, "LEAVE ROOM", () => this.exit(), true));
     this.say(" ");
   }
 
   private say(s: string, color: string = PAL.ivory) {
     this.msg.destroy();
-    this.msg = makeLabel(this, GAME_W / 2, 470, s, color);
+    this.msg = makeLabel(this, GAME_W / 2, 470, s, color, s.length > 34 ? 1 : 2);
   }
 
   private exit() {
