@@ -1,6 +1,7 @@
 """Set of sevens app icon: three okey tiles (red, yellow, blue 7) on felt.
 Pixel art on a 54x54 grid (one grid px = 2dp of the 108dp adaptive canvas)."""
 from draw import *
+from PIL import Image
 
 def shadow(c,x,y,w,h,a=80):
     for yy in range(y,y+h):
@@ -28,9 +29,31 @@ def okey_tile(c,x,y,col):
     bitmap(c,SEVEN,x+3,y+2,col)
     bitmap(c,RING,x+4,y+11,col)
 
-def icon():
-    bg=C(); felt_bg(bg,"felt"); fg=C()
-    tiles=[(11,17,"red"),(31,17,"blue"),(21,15,"yel")]
-    for x,y,_ in tiles: shadow(fg,x+2,y+2,W,H)
-    for x,y,col in tiles: okey_tile(fg,x,y,col)
+S=8                                   # export scale: 54-grid px -> 432px xxxhdpi
+FAN=[("red",20),("yel",0),("blue",-20)]   # left to right; degrees counter-clockwise
+PIVOT=(26.5,50)                       # fan pivot, below the tiles like a hand of cards
+TOP=16
+
+MONO_CUT={rgba(P[k])[:3] for k in ("ink","red","yel","blue","woodDeep")}
+def to_mono(img):
+    px=img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r,g,b,a=px[x,y]
+            px[x,y]=(255,255,255,255) if a==255 and (r,g,b) not in MONO_CUT else (0,0,0,0)
+    return img
+
+def icon(mono=False):
+    """Returns (background on the 54 grid, foreground at 432x432)."""
+    bg=C(); felt_bg(bg,"felt")
+    fg=Image.new("RGBA",(N*S,N*S),(0,0,0,0))
+    x=round(PIVOT[0]-W/2)
+    for col,deg in FAN:
+        t=C()
+        if not mono: shadow(t,x+1,TOP+2,W,H)
+        okey_tile(t,x,TOP,col)
+        im=to_mono(t.im) if mono else t.im
+        big=im.resize((N*S,N*S),Image.NEAREST)
+        big=big.rotate(deg,resample=Image.BICUBIC,center=(PIVOT[0]*S,PIVOT[1]*S))
+        fg.alpha_composite(big)
     return bg,fg
