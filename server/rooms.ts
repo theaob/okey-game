@@ -1,5 +1,5 @@
 import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS } from "../src/core/economy";
-import { Match } from "../src/core/match";
+import { GAME_MODES, GameMode, Match } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
@@ -47,6 +47,7 @@ export class Room {
     private timers: Timers,
     private onEmpty: (r: Room) => void,
     private store: ProfileStore,
+    readonly mode: GameMode = "101",
   ) {}
 
   seatOf(token: string): number {
@@ -97,7 +98,7 @@ export class Room {
     let b = 0;
     for (let i = 0; i < PLAYERS; i++)
       if (!this.seats[i]) this.seats[i] = { token: `bot-${i}`, name: BOT_NAMES[b++]!, conn: null, bot: true };
-    this.match = new Match(Math.floor(Math.random() * PLAYERS));
+    this.match = new Match(Math.floor(Math.random() * PLAYERS), undefined, this.mode);
     this.schedule();
     this.broadcast();
     return null;
@@ -202,7 +203,7 @@ export class Room {
     };
     this.seats.forEach((s, i) => {
       if (!s?.conn) return;
-      s.conn.send({ t: "room", code: this.code, seats, you: i, started: !!this.match });
+      s.conn.send({ t: "room", code: this.code, seats, you: i, started: !!this.match, mode: this.mode });
       if (this.match) s.conn.send({ t: "state", view: viewFor(this.match.round, i, info, this.match.info(this.deadline)) });
     });
   }
@@ -216,12 +217,12 @@ export class Lobby {
     readonly verifier: PurchaseVerifier = noVerifier,
   ) {}
 
-  create(): Room {
+  create(mode: GameMode = "101"): Room {
     let code: string;
     do {
       code = Array.from({ length: ROOM_CODE_LEN }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
     } while (this.rooms.has(code));
-    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code), this.store);
+    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code), this.store, mode);
     this.rooms.set(code, room);
     return room;
   }
@@ -261,7 +262,8 @@ export class Session {
     if (econ !== undefined) return econ;
     if (msg.t === "create" || msg.t === "join") {
       if (this.room) this.leave();
-      const room = msg.t === "create" ? this.lobby.create() : this.lobby.get(String(msg.code ?? ""));
+      const mode: GameMode = msg.t === "create" && GAME_MODES.includes(msg.mode as GameMode) ? msg.mode! : "101";
+      const room = msg.t === "create" ? this.lobby.create(mode) : this.lobby.get(String(msg.code ?? ""));
       if (!room) return "room not found";
       const err = room.join(this.token, this.name, this.conn);
       if (err) return err;

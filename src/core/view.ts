@@ -1,8 +1,11 @@
+import { ClassicRound } from "./classic";
+import type { GameMode } from "./match";
 import { Okey101Round, TableMeld } from "./okey101";
 import { Face, Tile } from "./tile";
 
 /** What one seat is allowed to see. Plain JSON, safe to send over the wire. */
 export interface TableView {
+  mode: GameMode;
   seat: number;
   names: string[];
   bots: boolean[];
@@ -27,6 +30,14 @@ export interface TableView {
   roundScores: number[] | null;
   /** Epoch ms when the current turn times out (online only). */
   turnDeadline: number | null;
+  /** Classic: a total reached 0, so this game is decided. */
+  gameOver: boolean;
+  /** Classic: how the winner went out, with their hand shown to everyone. */
+  finish: { pairs: boolean; okey: boolean; groups: Tile[][] } | null;
+  /** Classic: seats that showed the indicator this round. */
+  shownIndicator: boolean[];
+  /** Classic: this seat may show its indicator tile now. */
+  canShowIndicator: boolean;
 }
 
 export interface SeatInfo {
@@ -36,6 +47,8 @@ export interface SeatInfo {
 }
 
 export interface MatchInfo {
+  mode: GameMode;
+  gameOver: boolean;
   roundNo: number;
   dealer: number;
   totals: number[];
@@ -45,7 +58,7 @@ export interface MatchInfo {
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
-export function viewFor(r: Okey101Round, seat: number, seats: SeatInfo, match: MatchInfo): TableView {
+export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: SeatInfo, match: MatchInfo): TableView {
   return {
     seat,
     names: [...seats.names],
@@ -65,5 +78,8 @@ export function viewFor(r: Okey101Round, seat: number, seats: SeatInfo, match: M
     opened: [...r.opened],
     openedWithPairs: [...r.openedWithPairs],
     tableMelds: clone(r.tableMelds),
+    finish: r instanceof ClassicRound && r.finish ? clone(r.finish) : null,
+    shownIndicator: r instanceof ClassicRound ? [...r.shownIndicator] : r.racks.map(() => false),
+    canShowIndicator: r instanceof ClassicRound && r.current === seat && !!r.indicatorTile(seat),
   };
 }

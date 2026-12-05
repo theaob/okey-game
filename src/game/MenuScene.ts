@@ -26,7 +26,7 @@ export class MenuScene extends Phaser.Scene {
     makeLabel(this, GAME_W / 2, 182, "PIXEL TILE RUMMY", PAL.ivory);
     makeLabel(this, GAME_W / 2, 216, "SINGLE PLAYER", PAL.hint);
     makeButton(this, GAME_W / 2, 240, 220, "OKEY 101 VS BOTS", () => this.scene.start("game", { mode: "101" }));
-    makeButton(this, GAME_W / 2, 280, 220, "CLASSIC - SOON", () => {}, false);
+    makeButton(this, GAME_W / 2, 280, 220, "CLASSIC VS BOTS", () => this.scene.start("game", { mode: "classic" }));
     makeLabel(this, GAME_W / 2, 320, "MULTIPLAYER", PAL.hint);
     makeButton(this, GAME_W / 2, 344, 220, "PLAY ONLINE", () => this.scene.start("lobby"));
     makeButton(this, GAME_W / 2 - 56, 400, 106, "SHOP", () => this.scene.start("shop"));

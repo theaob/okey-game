@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import { ClassicRound, finishingDiscards, meldCover, sevenPairs, winningHand } from "./classic";
+import { playClassicAiTurn } from "./classicAi";
+import { Match } from "./match";
+import { TileColor as C, tile } from "./tile";
+
+const okey = { color: C.Red, value: 5 };
+const W = () => tile(C.Red, 5); // wild under this okey
+const run = (c: C, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => tile(c, from + i));
+const set = (v: number, ...cs: C[]) => cs.map((c) => tile(c, v));
+
+describe("classic hands", () => {
+  it("accepts sets and runs covering all 14", () => {
+    const hand = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Black, 1), ...set(7, C.Red, C.Blue, C.Black)];
+    expect(hand).toHaveLength(14);
+    expect(winningHand(hand, okey)?.pairs).toBe(false);
+  });
+
+  it("accepts 12-13-1 but not 13-1-2", () => {
+    const base = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...set(7, C.Red, C.Blue, C.Black)];
+    expect(meldCover([...base, ...[12, 13, 1].map((v) => tile(C.Yellow, v)), tile(C.Blue, 5)], okey)).not.toBeNull();
+    expect(meldCover([...base, ...[13, 1, 2].map((v) => tile(C.Yellow, v)), tile(C.Blue, 5)], okey)).toBeNull();
+  });
+
+  it("uses wilds in place of tiles needed elsewhere", () => {
+    // B3 is needed in the set of 3s, so the run 2-3-4 needs the wild for its 3.
+    const hand = [tile(C.Blue, 2), W(), tile(C.Blue, 4), tile(C.Blue, 3), tile(C.Red, 3), tile(C.Black, 3), ...run(C.Yellow, 6, 13)];
+    expect(hand).toHaveLength(14);
+    expect(meldCover(hand, okey)).not.toBeNull();
+  });
+
+  it("extends a meld with a spare wild", () => {
+    const hand = [...run(C.Blue, 1, 5), ...run(C.Yellow, 1, 4), ...set(10, C.Red, C.Yellow, C.Black), W(), W()];
+    expect(meldCover(hand, okey)).not.toBeNull();
+  });
+
+  it("rejects an incomplete hand", () => {
+    const hand = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Yellow, 1), ...set(7, C.Red, C.Blue, C.Black)];
+    expect(winningHand(hand, okey)).toBeNull();
+  });
+
+  it("accepts seven pairs, with a wild completing one", () => {
+    const pairs = [1, 2, 3, 4, 6, 8].flatMap((v) => [tile(C.Blue, v), tile(C.Blue, v)]);
+    expect(sevenPairs([...pairs, tile(C.Black, 9), W()], okey)).toHaveLength(7);
+    expect(sevenPairs([...pairs, tile(C.Black, 9), tile(C.Black, 10)], okey)).toBeNull();
+  });
+
+  it("finds finishing discards and prefers the okey", () => {
+    const hand = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Black, 1), ...set(7, C.Red, C.Blue, C.Black)];
+    const out = finishingDiscards([...hand, W()], okey);
+    expect(out[0]!.color).toBe(C.Red);
+    expect(out[0]!.value).toBe(5);
+  });
+});
+
+describe("ClassicRound", () => {
+  it("deals 15 to the starter and 14 to the others", () => {
+    const r = new ClassicRound(2, 7);
+    expect(r.racks.map((x) => x.length)).toEqual([14, 14, 15, 14]);
+    expect(r.current).toBe(2);
+    expect(r.phase).toBe("discard");
+    expect(r.pile.length + r.racks.flat().length).toBe(105);
+  });
+
+  it("scores okey and pair finishes", () => {
+    const r = new ClassicRound(0, 1);
+    r.winner = 1;
+    r.finish = { pairs: false, okey: false, groups: [] };
+    expect(r.scores()).toEqual([-2, 0, -2, -2]);
+    r.finish = { pairs: true, okey: true, groups: [] };
+    expect(r.scores()).toEqual([-8, 0, -8, -8]);
+    r.shownIndicator[2] = true;
+    expect(r.scores()).toEqual([-9, -1, -8, -9]);
+  });
+
+  it("refuses to finish with an incomplete hand", () => {
+    const r = new ClassicRound(0, 3);
+    expect(r.finishWith(0, r.racks[0]![0]!).ok).toBe(false);
+  });
+
+  it("only lets the indicator be shown before the first turn", () => {
+    for (let seed = 1; seed < 200; seed++) {
+      const r = new ClassicRound(0, seed);
+      const p = [0, 1, 2, 3].find((q) => r.indicatorTile(q));
+      if (p === undefined || p === 0) continue;
+      expect(r.showIndicator(p).ok).toBe(false); // not their turn
+      while (r.current !== p) {
+        r.discard(r.current, r.racks[r.current]![0]!);
+        if (r.current !== p) r.drawFromPile(r.current);
+      }
+      expect(r.showIndicator(p).ok).toBe(true);
+      expect(r.showIndicator(p).ok).toBe(false);
+      return;
+    }
+    throw new Error("no seed dealt the indicator to a non-starter");
+  });
+});
+
+describe("classic bots", () => {
+  it("play whole rounds by the rules and sometimes go out", () => {
+    let wins = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const r = new ClassicRound(seed % 4, seed);
+      let turns = 0;
+      while (r.phase !== "roundOver" && turns < 400) {
+        const p = r.current;
+        playClassicAiTurn(r, p);
+        if ((r.phase as string) !== "roundOver") {
+          expect(r.current).not.toBe(p);
+          expect(r.racks[p]).toHaveLength(14);
+        }
+        turns++;
+      }
+      expect(r.phase).toBe("roundOver");
+      expect(r.racks.flat().length + r.pile.length + r.discards.flat().length).toBe(105);
+      if (r.winner >= 0) {
+        wins++;
+        expect(winningHand(r.racks[r.winner]!, r.okey)).not.toBeNull();
+      }
+    }
+    expect(wins).toBeGreaterThan(10);
+  });
+
+  it("matches run until someone hits zero, then start a fresh game", () => {
+    const m = new Match(0, 21, "classic");
+    expect(m.totals).toEqual([20, 20, 20, 20]);
+    let guard = 0;
+    while (!m.gameOver && guard++ < 200) {
+      let g = 0;
+      while (!m.over && g++ < 500) m.playBot(m.round.current);
+      expect(m.over).toBe(true);
+      if (!m.gameOver) m.startRound();
+    }
+    expect(m.gameOver).toBe(true);
+    expect(m.info().gameOver).toBe(true);
+    m.startRound();
+    expect(m.totals).toEqual([20, 20, 20, 20]);
+    expect(m.apply(m.round.current, { type: "open", melds: [] }).ok).toBe(false);
+  });
+});

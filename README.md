@@ -2,7 +2,7 @@
 
 An original mobile Okey tile game with a cel-shaded pixel-art look. Android first.
 
-- **Modes:** Okey 101 vs bots (single player), Okey 101 online rooms (multiplayer), classic Okey (planned)
+- **Modes:** Okey 101 and classic Okey, each vs bots (single player) or in online rooms (multiplayer)
 - **Stack:** TypeScript, Phaser 4, Vite, Vitest, Capacitor for Android
 
 ## Develop
@@ -17,8 +17,15 @@ npm run server   # room server on ws://localhost:8787 (for online play)
 
 ## Layout
 
-- `src/core/` pure game logic (tiles, melds, Okey 101 round, AI). No rendering code, so it can run on a server later for online play.
+- `src/core/` pure game logic (tiles, melds, Okey 101 and classic rounds, AI). No rendering code, so the server runs the same engine.
 - `src/game/` Phaser scenes and procedurally drawn pixel art.
+
+## Classic Okey rules
+
+- 14 tiles each; the starter gets 15 and opens by discarding. Draw from the pile or take the left player's discard, then discard.
+- Go out by discarding your 15th tile while the other 14 form sets and runs (12-13-1 is fine, 13-1-2 is not) or seven pairs. Drop a tile on the pile, or tap FINISH to go out (it throws an okey when it can).
+- Everyone starts on 20 points. When someone goes out, each other player loses 2, doubled for finishing by discarding an okey and doubled for seven pairs. Showing a tile identical to the indicator on your first turn (tap the indicator) costs every other player 1.
+- If the pile runs out, nobody scores. The game ends when someone reaches 0; the highest total wins.
 
 ## Android
 
