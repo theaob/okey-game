@@ -9,7 +9,7 @@ import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
 import { textWidth } from "./pixelfont";
-import { EXTRA_H, GAME_H, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
 import { makeButton, makeLabel } from "./ui";
 
 const SLOTS = 15;
@@ -24,20 +24,22 @@ let TABLE = { x: 8, y: 90, w: 272, h: 170 };
 
 /** Screen positions by seat relative to you (0 = you, then counter-clockwise). */
 /** Badge centers; badges are BADGE_W x BADGE_H. */
-const seats = (dy: number) =>
+const seats = (top: number, dy: number) =>
   [
     { badge: [144, 372 + dy], discard: [264, 346 + dy] },
     { badge: [250, 296 + dy], discard: [204, 296 + dy] },
-    { badge: [144, 60], discard: [84, 60] },
+    { badge: [144, 60 + top], discard: [84, 60 + top] },
     { badge: [38, 296 + dy], discard: [24, 346 + dy] },
   ] as const;
-let SEAT = seats(0);
+let SEAT = seats(0, 0);
 const BADGE_W = 76;
 const BADGE_H = 44;
 const PILE_X = 116;
 const INDICATOR_X = 158;
 let MID_Y = 296;
 let DY = 0;
+/** Top-anchored positions sit below the notch. */
+let TOP = 0;
 /** Names are cut so they fit badges at the readable text size. */
 const short = (n: string) => n.slice(0, 8);
 
@@ -64,12 +66,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   init(data: { controller?: Controller }) {
-    DY = EXTRA_H;
+    TOP = SAFE_TOP;
+    DY = SAFE_TOP + EXTRA_H;
     RACK_Y = 382 + DY;
     ROW_Y = [RACK_Y + 6, RACK_Y + 33];
     MID_Y = 296 + DY;
-    SEAT = seats(DY);
-    TABLE = { x: 8, y: 90, w: 272, h: 170 + DY };
+    SEAT = seats(TOP, DY);
+    TABLE = { x: 8, y: 90 + TOP, w: 272, h: 170 + EXTRA_H };
     this.ctl = data.controller ?? new LocalController();
     this.slots = Array(SLOTS * ROWS).fill(null);
     this.sprites.clear();
@@ -84,7 +87,7 @@ export class GameScene extends Phaser.Scene {
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
-    makeButton(this, 32, 18, 58, "MENU", () => {
+    makeButton(this, 32, 18 + TOP, 58, "MENU", () => {
       this.ctl.leave();
       this.scene.start("menu");
     });
@@ -364,8 +367,8 @@ export class GameScene extends Phaser.Scene {
     const v = this.v;
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.dynamic.push(o), o);
 
-    add(makeLabel(this, 70, 18, `ROUND ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
-    add(makeLabel(this, 282, 18, `SCORE ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
+    add(makeLabel(this, 70, 18 + TOP, `ROUND ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
+    add(makeLabel(this, 282, 18 + TOP, `SCORE ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
 
     for (let p = 0; p < PLAYERS; p++) {
       const d = this.rel(p);

@@ -10,13 +10,37 @@ export const GAME_W = 288;
 /** Design height; the real height grows with taller phones (see fitGameHeight). */
 export const BASE_H = 512;
 export let GAME_H = BASE_H;
-/** Extra height beyond the design height, used to anchor bottom UI. */
+/** Extra height beyond the design height (inside the safe area), used to anchor bottom UI. */
 export let EXTRA_H = 0;
+/** Screen insets (notch, gesture bar) in game pixels. The felt is drawn under them; UI stays clear. */
+export let SAFE_TOP = 0;
+export let SAFE_BOTTOM = 0;
 
-/** Match the game's height to the screen's aspect ratio so it fills the phone. */
+/** Safe-area insets in CSS px, as the WebView reports them. */
+function cssInsets(): { top: number; bottom: number } {
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    "position:fixed;visibility:hidden;pointer-events:none;" +
+    "padding-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));" +
+    "padding-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));";
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const r = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 };
+  probe.remove();
+  return r;
+}
+
+/**
+ * Match the game's height to the screen's aspect ratio so the canvas covers the whole
+ * phone, edge to edge, and measure the notch/gesture insets so UI can stay clear of them.
+ */
 export function fitGameHeight(viewW: number, viewH: number): number {
-  GAME_H = Math.max(BASE_H, Math.min(720, Math.round((GAME_W * viewH) / Math.max(1, viewW))));
-  EXTRA_H = GAME_H - BASE_H;
+  const k = GAME_W / Math.max(1, viewW);
+  const ins = cssInsets();
+  SAFE_TOP = Math.ceil(ins.top * k);
+  SAFE_BOTTOM = Math.ceil(ins.bottom * k);
+  GAME_H = Math.max(BASE_H + SAFE_TOP + SAFE_BOTTOM, Math.min(780, Math.round(viewH * k)));
+  EXTRA_H = GAME_H - BASE_H - SAFE_TOP - SAFE_BOTTOM;
   return GAME_H;
 }
 

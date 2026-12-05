@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { PAL } from "./palette";
-import { BUTTON_H, EXTRA_H, buttonTexture, labelTexture } from "./textures";
+import { BUTTON_H, EXTRA_H, SAFE_TOP, buttonTexture, labelTexture } from "./textures";
 
 /** Extra hit area around buttons so touch targets reach about 48dp on phones. */
 const HIT_PAD_X = 4;
@@ -37,16 +37,19 @@ export function makeLabel(scene: Phaser.Scene, x: number, y: number, s: string, 
   return scene.add.image(x, y, labelTexture(scene, s, color, scale));
 }
 
+/** How far menu content (laid out for the design height) is pushed down on this screen. */
+export const menuOffset = () => SAFE_TOP + Math.floor(EXTRA_H / 2);
+
 /**
  * Menus are laid out for the design height. On taller phones, scroll the camera
- * so the content sits in the middle; the felt is placed to cover the full screen.
+ * so the content sits in the middle of the safe area; the felt covers the full screen.
  * Returns the y to place the full-height background at.
  */
 export function centerOnTallScreens(scene: Phaser.Scene): number {
-  const off = Math.floor(EXTRA_H / 2);
+  const off = menuOffset();
   scene.cameras.main.setScroll(0, -off);
   return -off;
 }
 
-/** Keep a header element pinned to the real top of the screen on tall phones. */
+/** Keep a header element pinned just below the notch on tall phones. */
 export const topY = (y: number) => y - Math.floor(EXTRA_H / 2);

@@ -8,16 +8,12 @@
     <style>
       html, body { margin: 0; height: 100%; background: #1b4d37; overflow: hidden; touch-action: none; }
       #game { width: 100%; height: 100%; }
-      #safe {
-        width: 100%; height: 100%; box-sizing: border-box;
-        /* Keep the game clear of notches and rounded corners where the WebView reports them. */
-        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-      }
       canvas { image-rendering: pixelated; }
     </style>
   </head>
   <body>
-    <div id="safe"><div id="game"></div></div>
+    <!-- The game covers the whole screen, under the notch too; it keeps its UI clear of the insets itself. -->
+    <div id="game"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
