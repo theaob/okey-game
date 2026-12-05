@@ -99,6 +99,43 @@ describe("rooms", () => {
     expect(a.last("state")!.view.connected[1]).toBe(true);
   });
 
+  it("hosts classic okey rooms that bots can play through", () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create", mode: "classic" });
+    expect(a.last("room")!.mode).toBe("classic");
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code: a.last("room")!.code });
+    expect(b.last("room")!.mode).toBe("classic");
+    b.s.leave(); // bots fill the other seats, so turns come round quickly
+    a.send({ t: "start" });
+    const v = a.last("state")!.view;
+    expect(v.mode).toBe("classic");
+    expect(v.totals).toEqual([20, 20, 20, 20]);
+    expect(v.myRack.length).toBeGreaterThanOrEqual(14);
+    expect(v.myRack.length).toBeLessThanOrEqual(15);
+    // Let bots play until it is A's turn.
+    for (let i = 0; i < 10 && a.last("state")!.view.current !== 0; i++) timers.advance(800);
+    const mine = a.last("state")!.view;
+    expect(mine.current).toBe(0);
+    a.send({ t: "act", action: { type: "open", melds: [] } });
+    expect(a.last("error")!.msg).toBe("not in classic okey");
+    if (mine.phase === "draw") a.send({ t: "act", action: { type: "drawPile" } });
+    const me = a;
+    me.send({ t: "act", action: { type: "finish", id: a.last("state")!.view.myRack[0]!.id } });
+    expect(me.last("error")!.msg).toBe("hand is not complete");
+    timers.advance(30_000 * 200);
+    expect(a.last("state")!.view.roundNo).toBeGreaterThan(1);
+  });
+
+  it("falls back to Okey 101 for an unknown mode", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create", mode: "poker" });
+    expect(a.last("room")!.mode).toBe("101");
+  });
+
   it("closes a room when every human leaves", () => {
     const lobby = new Lobby(new FakeTimers());
     const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");

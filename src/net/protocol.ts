@@ -1,4 +1,4 @@
-import type { Action } from "../core/match";
+import type { Action, GameMode } from "../core/match";
 import type { Profile } from "../core/economy";
 import type { TableView } from "../core/view";
 
@@ -11,7 +11,7 @@ export interface SeatSummary {
 
 export type ClientMsg =
   | { t: "hello"; token: string; name: string }
-  | { t: "create" }
+  | { t: "create"; mode?: GameMode }
   | { t: "join"; code: string }
   | { t: "start" }
   | { t: "act"; action: Action }
@@ -27,7 +27,7 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { t: "welcome"; token: string }
-  | { t: "room"; code: string; seats: (SeatSummary | null)[]; you: number; started: boolean }
+  | { t: "room"; code: string; seats: (SeatSummary | null)[]; you: number; started: boolean; mode: GameMode }
   | { t: "state"; view: TableView }
   | { t: "error"; msg: string }
   | { t: "left" }

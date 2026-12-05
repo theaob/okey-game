@@ -27,7 +27,7 @@ export class MenuScene extends Phaser.Scene {
     htmlText(this, GAME_W / 2, 184, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
     htmlText(this, GAME_W / 2, 216, "Single player", { size: 10, color: PAL.hint });
     this.button(GAME_W / 2, 240, 220, "Okey 101 vs bots", () => this.scene.start("game", { mode: "101" }));
-    this.button(GAME_W / 2, 280, 220, "Classic (coming soon)", () => {}, false);
+    this.button(GAME_W / 2, 280, 220, "Classic vs bots", () => this.scene.start("game", { mode: "classic" }));
     htmlText(this, GAME_W / 2, 320, "Multiplayer", { size: 10, color: PAL.hint });
     this.button(GAME_W / 2, 344, 220, "Play online", () => this.scene.start("lobby"));
     this.button(GAME_W / 2 - 56, 400, 106, "Shop", () => this.scene.start("shop"));

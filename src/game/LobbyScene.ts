@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import type { GameMode } from "../core/match";
 import { OnlineController, RoomState } from "./controller";
 import { PAL } from "./palette";
 import { account } from "./account";
@@ -42,6 +43,7 @@ export class LobbyScene extends Phaser.Scene {
   private msg!: Phaser.GameObjects.Image;
   private entry: Phaser.GameObjects.GameObject[] = [];
   private inputs: HTMLInputElement[] = [];
+  private mode: GameMode = "101";
 
   constructor() {
     super("lobby");
@@ -60,10 +62,16 @@ export class LobbyScene extends Phaser.Scene {
     const name = localStorage.getItem("okey.name") ?? "";
     this.entry.push(makeLabel(this, GAME_W / 2, 106, "YOUR NICKNAME", PAL.hint));
     const nameEl = domInput(this, GAME_W / 2, 130, 180, "NICKNAME", name, 10);
-    this.entry.push(makeButton(this, GAME_W / 2, 176, 200, "CREATE ROOM", () => this.go(nameEl.value, null)));
-    this.entry.push(makeLabel(this, GAME_W / 2, 226, "OR JOIN WITH A CODE", PAL.hint));
-    const codeEl = domInput(this, GAME_W / 2, 252, 110, "CODE", "", 4);
-    this.entry.push(makeButton(this, GAME_W / 2, 298, 200, "JOIN ROOM", () => this.go(nameEl.value, codeEl.value)));
+    const modeLabel = () => (this.mode === "classic" ? "GAME: CLASSIC" : "GAME: OKEY 101");
+    const modeBtn = makeButton(this, GAME_W / 2, 172, 200, modeLabel(), () => {
+      this.mode = this.mode === "classic" ? "101" : "classic";
+      modeBtn.setLabel(modeLabel());
+    });
+    this.entry.push(modeBtn);
+    this.entry.push(makeButton(this, GAME_W / 2, 210, 200, "CREATE ROOM", () => this.go(nameEl.value, null)));
+    this.entry.push(makeLabel(this, GAME_W / 2, 256, "OR JOIN WITH A CODE", PAL.hint));
+    const codeEl = domInput(this, GAME_W / 2, 282, 110, "CODE", "", 4);
+    this.entry.push(makeButton(this, GAME_W / 2, 326, 200, "JOIN ROOM", () => this.go(nameEl.value, codeEl.value)));
     this.inputs = [nameEl, codeEl];
   }
 
@@ -90,7 +98,7 @@ export class LobbyScene extends Phaser.Scene {
       this.scene.start("game", { controller: ctl });
     };
     ctl.connect();
-    if (code === null) ctl.create();
+    if (code === null) ctl.create(this.mode);
     else ctl.join(code.trim().toUpperCase());
   }
 
@@ -100,7 +108,7 @@ export class LobbyScene extends Phaser.Scene {
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.roomObjs.push(o), o);
     add(makeLabel(this, GAME_W / 2, 100, "ROOM CODE", PAL.hint));
     add(makeLabel(this, GAME_W / 2, 126, r.code, PAL.white, 5));
-    add(makeLabel(this, GAME_W / 2, 154, "SHARE WITH FRIENDS", PAL.hint));
+    add(makeLabel(this, GAME_W / 2, 154, `${r.mode === "classic" ? "CLASSIC OKEY" : "OKEY 101"} - SHARE THE CODE`, PAL.hint));
     r.seats.forEach((s, i) => {
       const y = 192 + i * 34;
       add(this.add.image(GAME_W / 2, y, panelTexture(this, 250, 30, i === r.you ? "#6a4a2a" : "#4a3a5a")));

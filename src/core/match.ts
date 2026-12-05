@@ -1,4 +1,6 @@
 import { playAiTurn } from "./ai";
+import { CLASSIC_START_POINTS, ClassicRound } from "./classic";
+import { playClassicAiTurn } from "./classicAi";
 import { Okey101Round, PLAYERS, Result } from "./okey101";
 import { Tile } from "./tile";
 import { MatchInfo } from "./view";
@@ -11,32 +13,59 @@ export type Action =
   | { type: "open"; melds: number[][] }
   | { type: "playMeld"; ids: number[] }
   | { type: "addToMeld"; id: number; meld: number; atEnd: boolean }
-  | { type: "discard"; id: number };
+  | { type: "discard"; id: number }
+  /** Classic: discard id and go out with the other 14 tiles. */
+  | { type: "finish"; id: number }
+  /** Classic: show a tile matching the indicator on your first turn. */
+  | { type: "showIndicator" };
+
+export type GameMode = "101" | "classic";
+export const GAME_MODES: GameMode[] = ["101", "classic"];
 
 const fail = (error: string): Result => ({ ok: false, error });
 
-/** A series of Okey 101 rounds with running totals. Shared by local play and the server. */
+/**
+ * A series of rounds with running totals. Shared by local play and the server.
+ * Okey 101 totals are penalty points (lower is better) and never end.
+ * Classic totals start at 20 and go down; the game ends when one reaches 0,
+ * and the next round starts a fresh game.
+ */
 export class Match {
-  round!: Okey101Round;
+  round!: Okey101Round | ClassicRound;
   roundNo = 0;
   dealer: number;
-  totals = Array(PLAYERS).fill(0) as number[];
+  totals: number[];
   roundScores: number[] | null = null;
 
-  constructor(firstDealer = 0, private seed?: number) {
+  constructor(firstDealer = 0, private seed?: number, readonly mode: GameMode = "101") {
     this.dealer = firstDealer;
+    this.totals = this.freshTotals();
     this.startRound();
+  }
+
+  private freshTotals(): number[] {
+    return Array(PLAYERS).fill(this.mode === "classic" ? CLASSIC_START_POINTS : 0) as number[];
+  }
+
+  /** Classic only: someone has run out of points. */
+  get gameOver(): boolean {
+    return this.mode === "classic" && this.totals.some((t) => t <= 0);
   }
 
   startRound(): void {
     if (this.roundNo > 0) this.dealer = (this.dealer + 1) % PLAYERS;
+    if (this.gameOver) this.totals = this.freshTotals();
     this.roundNo++;
     this.roundScores = null;
-    this.round = new Okey101Round(this.dealer, this.seed === undefined ? undefined : this.seed + this.roundNo);
+    const seed = this.seed === undefined ? undefined : this.seed + this.roundNo;
+    this.round = this.mode === "classic" ? new ClassicRound(this.dealer, seed) : new Okey101Round(this.dealer, seed);
   }
 
   info(turnDeadline: number | null = null): MatchInfo {
-    return { roundNo: this.roundNo, dealer: this.dealer, totals: [...this.totals], roundScores: this.roundScores, turnDeadline };
+    return {
+      mode: this.mode, roundNo: this.roundNo, dealer: this.dealer, totals: [...this.totals],
+      roundScores: this.roundScores, turnDeadline, gameOver: this.gameOver,
+    };
   }
 
   get over(): boolean {
@@ -44,6 +73,7 @@ export class Match {
   }
 
   apply(seat: number, a: Action): Result {
+    if (this.round instanceof ClassicRound) return this.applyClassic(this.round, seat, a);
     const r = this.round;
     if (this.over) return fail("round is over");
     if (seat !== r.current) return fail("not your turn");
@@ -94,9 +124,42 @@ export class Match {
     return res;
   }
 
+  private applyClassic(r: ClassicRound, seat: number, a: Action): Result {
+    if (this.over) return fail("round is over");
+    if (seat !== r.current) return fail("not your turn");
+    const t = "id" in a ? r.racks[seat]!.find((x) => x.id === a.id) : undefined;
+    let res: Result;
+    switch (a.type) {
+      case "drawPile":
+        res = r.drawFromPile(seat);
+        break;
+      case "drawDiscard":
+        res = r.drawFromDiscard(seat);
+        break;
+      case "showIndicator":
+        res = r.showIndicator(seat);
+        break;
+      case "discard":
+        res = t ? r.discard(seat, t) : fail("tile not in rack");
+        break;
+      case "finish":
+        res = t ? r.finishWith(seat, t) : fail("tile not in rack");
+        break;
+      default:
+        return fail("not in classic okey");
+    }
+    this.settle();
+    return res;
+  }
+
   /** Let the AI play one full turn for a seat (bots, timeouts, dropped players). */
   playBot(seat: number): void {
     if (this.over || this.round.current !== seat) return;
+    if (this.round instanceof ClassicRound) {
+      playClassicAiTurn(this.round, seat);
+      this.settle();
+      return;
+    }
     // Hand back an unusable taken discard before the AI plans its turn.
     if (this.round.mustPlay) this.round.undoDiscardTake(seat);
     playAiTurn(this.round, seat);

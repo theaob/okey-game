@@ -1,4 +1,4 @@
-import { Action, Match } from "../core/match";
+import { Action, GameMode, Match } from "../core/match";
 import { PLAYERS } from "../core/okey101";
 import { TableView, viewFor } from "../core/view";
 import type { ClientMsg, SeatSummary, ServerMsg } from "../net/protocol";
@@ -24,9 +24,13 @@ export class LocalController implements Controller {
   view: TableView | null = null;
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
-  private match = new Match(0);
+  private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private names = ["YOU", "BOT 1", "BOT 2", "BOT 3"];
+
+  constructor(mode: GameMode = "101") {
+    this.match = new Match(0, undefined, mode);
+  }
 
   start() {
     this.emit();
@@ -73,6 +77,7 @@ export interface RoomState {
   seats: (SeatSummary | null)[];
   you: number;
   started: boolean;
+  mode: GameMode;
 }
 
 /** Online: thin client over the room server, which owns all game state. */
@@ -111,8 +116,8 @@ export class OnlineController implements Controller {
     ws.onerror = () => this.onError("cannot reach server");
   }
 
-  create() {
-    this.send({ t: "create" });
+  create(mode: GameMode = "101") {
+    this.send({ t: "create", mode });
   }
   join(code: string) {
     this.send({ t: "join", code });
