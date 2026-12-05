@@ -5,6 +5,8 @@ export const PAL = {
   ivory: "#f6ecd2",
   ivoryHi: "#fffaf0",
   ivoryShade: "#dcc8a0",
+  /** Secondary text on felt and panels: lighter than ivoryShade for contrast. */
+  hint: "#f0e2c0",
   ivoryDeep: "#b0946a",
   feltHi: "#3f9468",
   felt: "#2f7a55",
@@ -24,9 +26,10 @@ export const PAL = {
   btn: "#e0803a",
   btnHi: "#f6a85e",
   btnShade: "#a8541e",
-  btnOff: "#7a6e80",
-  btnOffHi: "#988ca0",
-  btnOffShade: "#564b5c",
+  btnOff: "#4f4658",
+  btnOffHi: "#665c70",
+  btnOffShade: "#372f40",
+  btnOffText: "#a99fb3",
 } as const;
 
 /** Number colors per tile color: [main, cel shadow]. */

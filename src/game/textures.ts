@@ -4,8 +4,8 @@ import { drawBigNumber, drawText, textWidth } from "./pixelfont";
 
 export const TILE_W = 16;
 export const TILE_H = 22;
-export const MINI_W = 12;
-export const MINI_H = 16;
+export const MINI_W = 14;
+export const MINI_H = 19;
 export const GAME_W = 288;
 export const GAME_H = 512;
 
@@ -83,7 +83,7 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
   for (const mini of [false, true]) {
     const w = mini ? MINI_W : TILE_W;
     const h = mini ? MINI_H : TILE_H;
-    const thick = mini ? 2 : 4;
+    const thick = mini ? 3 : 4;
     const faces: [number, number, boolean][] = [[0, 0, true]];
     for (let c = 0; c < 4; c++) for (let v = 1; v <= 13; v++) faces.push([c, v, false]);
     for (const [c, v, joker] of faces) {
@@ -97,9 +97,10 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
         const [ink, inkShade] = def.ink?.[c] ?? TILE_INK[c]!;
         const s = String(v);
         if (mini) {
-          const x = Math.floor((w - textWidth(s, 1)) / 2);
-          drawText(ctx, s, x, 4, inkShade, 1);
-          drawText(ctx, s, x, 3, ink, 1);
+          // Same bold digits as the rack, without the pip, so table melds stay readable.
+          const x = Math.floor((w - (s.length * 6 - 1)) / 2);
+          drawBigNumber(ctx, v, x, 4, inkShade);
+          drawBigNumber(ctx, v, x, 3, ink);
         } else {
           const tw = s.length * 6 - 1;
           const x = Math.floor((w - tw) / 2);
@@ -204,7 +205,7 @@ export function buildTextures(scene: Phaser.Scene) {
 
 let labelSeq = 0;
 /** A pixel-text image; returns its texture key. */
-export function labelTexture(scene: Phaser.Scene, s: string, color: string = PAL.white, scale = 1, outline: string | null = PAL.ink): string {
+export function labelTexture(scene: Phaser.Scene, s: string, color: string = PAL.white, scale = 2, outline: string | null = PAL.ink): string {
   const key = `lbl-${s}-${color}-${scale}-${outline}`;
   if (scene.textures.exists(key)) return key;
   const pad = outline ? 1 : 0;
@@ -216,15 +217,21 @@ export function labelTexture(scene: Phaser.Scene, s: string, color: string = PAL
 }
 
 /** A cel-shaded button texture; returns its key. */
-export function buttonTexture(scene: Phaser.Scene, label: string, w: number, enabled: boolean, scale = 1): string {
+export const BUTTON_H = 30;
+
+export function buttonTexture(scene: Phaser.Scene, label: string, w: number, enabled: boolean, scale = 2): string {
+  // Shrink text that would not fit rather than overflow the button.
+  if (scale > 1 && textWidth(label, scale) > w - 8) scale = 1;
   const key = `btn-${label}-${w}-${enabled}-${scale}`;
   if (scene.textures.exists(key)) return key;
-  const h = 8 + 5 * scale + 4;
+  const h = BUTTON_H;
+  const thick = 4;
   const [cv, ctx] = canvas(w, h);
-  if (enabled) celBlock(ctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, 3);
-  else celBlock(ctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, 3);
+  if (enabled) celBlock(ctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, thick);
+  else celBlock(ctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, thick);
   const tw = textWidth(label, scale);
-  drawText(ctx, label, Math.floor((w - tw) / 2), 4, enabled ? PAL.white : "#cfc6d4", scale, PAL.ink);
+  const y = Math.floor((h - thick - 5 * scale) / 2);
+  drawText(ctx, label, Math.floor((w - tw) / 2), y, enabled ? PAL.white : PAL.btnOffText, scale, PAL.ink);
   scene.textures.addCanvas(key, cv);
   return key;
 }
