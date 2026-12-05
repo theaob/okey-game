@@ -4,7 +4,7 @@ import { OnlineController, RoomState } from "./controller";
 import { PAL } from "./palette";
 import { account } from "./account";
 import { GAME_W, panelTexture, tableKey } from "./textures";
-import { makeButton, makeLabel } from "./ui";
+import { centerOnTallScreens, makeButton, makeLabel, menuOffset, topY } from "./ui";
 
 /** An HTML text input pinned over the canvas at game coordinates. */
 function domInput(scene: Phaser.Scene, x: number, y: number, w: number, placeholder: string, value = "", max = 10) {
@@ -23,7 +23,7 @@ function domInput(scene: Phaser.Scene, x: number, y: number, w: number, placehol
     const r = scene.game.canvas.getBoundingClientRect();
     const k = r.width / GAME_W;
     Object.assign(el.style, {
-      left: `${r.left + (x - w / 2) * k}px`, top: `${r.top + (y - 13) * k}px`,
+      left: `${r.left + (x - w / 2) * k}px`, top: `${r.top + (y - 13 + menuOffset()) * k}px`,
       width: `${w * k}px`, height: `${26 * k}px`, fontSize: `${Math.round(12 * k)}px`, boxSizing: "border-box",
     });
   };
@@ -50,9 +50,9 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   create() {
-    this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
+    this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
     makeLabel(this, GAME_W / 2, 60, "PLAY ONLINE", PAL.gold, 3);
-    makeButton(this, 32, 18, 58, "BACK", () => this.exit());
+    makeButton(this, 32, topY(18), 58, "BACK", () => this.exit());
     this.msg = makeLabel(this, GAME_W / 2, 470, " ", PAL.white);
     this.roomObjs = [];
     this.showEntry();

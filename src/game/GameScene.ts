@@ -11,31 +11,37 @@ import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
 import { textWidth } from "./pixelfont";
-import { GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
 import { makeButton, makeLabel } from "./ui";
 
 const SLOTS = 15;
 const ROWS = 2;
 const RACK_X = 2;
-const RACK_Y = 382;
+// Bottom-anchored positions are shifted by EXTRA_H on taller phones (set in init).
+let RACK_Y = 382;
 const SLOT_X0 = RACK_X + 6;
 const SLOT_DX = 18;
-const ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-const TABLE = { x: 8, y: 90, w: 272, h: 170 };
+let ROW_Y = [RACK_Y + 6, RACK_Y + 33];
+let TABLE = { x: 8, y: 90, w: 272, h: 170 };
 
 /** Screen positions by seat relative to you (0 = you, then counter-clockwise). */
 /** Badge centers; badges are BADGE_W x BADGE_H. */
-const SEAT = [
-  { badge: [144, 372], discard: [264, 346] },
-  { badge: [250, 296], discard: [204, 296] },
-  { badge: [144, 60], discard: [84, 60] },
-  { badge: [38, 296], discard: [24, 346] },
-] as const;
+const seats = (top: number, dy: number) =>
+  [
+    { badge: [144, 372 + dy], discard: [264, 346 + dy] },
+    { badge: [250, 296 + dy], discard: [204, 296 + dy] },
+    { badge: [144, 60 + top], discard: [84, 60 + top] },
+    { badge: [38, 296 + dy], discard: [24, 346 + dy] },
+  ] as const;
+let SEAT = seats(0, 0);
 const BADGE_W = 76;
 const BADGE_H = 44;
 const PILE_X = 116;
 const INDICATOR_X = 158;
-const MID_Y = 296;
+let MID_Y = 296;
+let DY = 0;
+/** Top-anchored positions sit below the notch. */
+let TOP = 0;
 /** Names are cut so they fit badges at the readable text size. */
 const short = (n: string) => n.slice(0, 8);
 
@@ -55,7 +61,7 @@ export class GameScene extends Phaser.Scene {
   private timerLabel!: Phaser.GameObjects.Image;
   private meldBounds: { x: number; y: number; w: number; h: number }[] = [];
   private lastRound = 0;
-  private errorUntil = 0;
+  private errorUntil = -1;
   private indicatorImg!: Phaser.GameObjects.Image;
 
   private get classic() {
@@ -67,6 +73,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   init(data: { controller?: Controller; mode?: GameMode }) {
+    TOP = SAFE_TOP;
+    DY = SAFE_TOP + EXTRA_H;
+    RACK_Y = 382 + DY;
+    ROW_Y = [RACK_Y + 6, RACK_Y + 33];
+    MID_Y = 296 + DY;
+    SEAT = seats(TOP, DY);
+    TABLE = { x: 8, y: 90 + TOP, w: 272, h: 170 + EXTRA_H };
     this.ctl = data.controller ?? new LocalController(data.mode);
     this.slots = Array(SLOTS * ROWS).fill(null);
     this.sprites.clear();
@@ -74,21 +87,22 @@ export class GameScene extends Phaser.Scene {
     this.dynamic = [];
     this.overlay = [];
     this.lastRound = 0;
+    this.errorUntil = -1;
   }
 
   create() {
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
-    makeButton(this, 32, 18, 58, "MENU", () => {
+    makeButton(this, 32, 18 + TOP, 58, "MENU", () => {
       this.ctl.leave();
       this.scene.start("menu");
     });
-    makeButton(this, 40, 466, 74, "SORT", () => this.autoSort("melds"));
-    makeButton(this, 118, 466, 74, "PAIRS", () => this.autoSort("pairs"));
-    this.openBtn = makeButton(this, 220, 466, 130, "OPEN 0", () => this.onOpenOrLay(), false);
-    this.status = this.add.image(GAME_W / 2, 498, labelTexture(this, " "));
-    this.timerLabel = this.add.image(GAME_W / 2, 346, labelTexture(this, " ")).setDepth(5);
+    makeButton(this, 40, 466 + DY, 74, "SORT", () => this.autoSort("melds"));
+    makeButton(this, 118, 466 + DY, 74, "PAIRS", () => this.autoSort("pairs"));
+    this.openBtn = makeButton(this, 220, 466 + DY, 130, "OPEN 0", () => this.onOpenOrLay(), false);
+    this.status = this.add.image(GAME_W / 2, 498 + DY, labelTexture(this, " "));
+    this.timerLabel = this.add.image(GAME_W / 2, 346 + DY, labelTexture(this, " ")).setDepth(5);
 
     const pile = this.add.image(PILE_X, MID_Y, "tile-back").setInteractive({
       hitArea: new Phaser.Geom.Rectangle(-8, -8, TILE_W + 16, TILE_H + 16),
@@ -384,8 +398,8 @@ export class GameScene extends Phaser.Scene {
     const v = this.v;
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.dynamic.push(o), o);
 
-    add(makeLabel(this, 70, 18, `ROUND ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
-    add(makeLabel(this, 282, 18, `${this.classic ? "POINTS" : "SCORE"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
+    add(makeLabel(this, 70, 18 + TOP, `ROUND ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
+    add(makeLabel(this, 282, 18 + TOP, `${this.classic ? "POINTS" : "SCORE"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
 
     for (let p = 0; p < PLAYERS; p++) {
       const d = this.rel(p);
@@ -451,7 +465,7 @@ export class GameScene extends Phaser.Scene {
       x += w + 6;
     });
 
-    if (this.time.now > this.errorUntil) {
+    if (this.time.now >= this.errorUntil) {
       let msg: string;
       if (v.phase === "roundOver") msg = "ROUND OVER";
       else if (v.current !== v.seat) msg = `${short(v.names[v.current]!)} IS PLAYING`;
@@ -494,7 +508,7 @@ export class GameScene extends Phaser.Scene {
     const D = 150;
     const cx = GAME_W / 2;
     const cy = 210;
-    g.push(this.add.rectangle(cx, 256, GAME_W, 512, 0x000000, 0.35).setDepth(D).setInteractive().on("pointerup", () => this.closeGiftPicker()));
+    g.push(this.add.rectangle(cx, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.35).setDepth(D).setInteractive().on("pointerup", () => this.closeGiftPicker()));
     g.push(this.add.image(cx, cy, panelTexture(this, 264, 132)).setDepth(D + 1).setInteractive());
     g.push(makeLabel(this, cx, cy - 50, `GIFT TO ${short(this.v.names[to]!)}`, PAL.gold).setDepth(D + 2));
     GIFTS.forEach((gift, i) => {
@@ -521,7 +535,7 @@ export class GameScene extends Phaser.Scene {
   /** Where a seat sits on screen, for gift flights. */
   private seatPoint(p: number): [number, number] {
     const d = this.rel(p);
-    if (d === 0) return [GAME_W / 2, 372];
+    if (d === 0) return [GAME_W / 2, 372 + DY];
     const [x, y] = SEAT[d]!.badge;
     return [x, y];
   }
@@ -555,7 +569,7 @@ export class GameScene extends Phaser.Scene {
     const scores = v.roundScores!;
     const g = this.overlay;
     const D = 200;
-    g.push(this.add.rectangle(GAME_W / 2, 256, GAME_W, 512, 0x1b1424, 0.55).setDepth(D).setInteractive());
+    g.push(this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x1b1424, 0.55).setDepth(D).setInteractive());
     const tall = this.classic && !!v.finish;
     g.push(this.add.image(GAME_W / 2, tall ? 253 : 236, panelTexture(this, 272, tall ? 254 : 220)).setDepth(D + 1));
     const title = v.winner < 0 ? "PILE EMPTY" : v.winner === v.seat ? "YOU WIN!" : `${short(v.names[v.winner]!)} WINS`;
