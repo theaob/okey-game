@@ -47,13 +47,39 @@ function star(ctx: CanvasRenderingContext2D, cx: number, cy: number, color: stri
   for (const [dx, dy] of px) rect(ctx, color, cx + dx!, cy + dy!, 1, 1);
 }
 
-export function tileKey(color: number, value: number, joker: boolean, mini = false) {
-  return `${mini ? "m" : "t"}-${joker ? "j" : `${color}-${value}`}`;
-}
 
 /** Builds every texture the game needs, procedurally, once at boot. */
-export function buildTextures(scene: Phaser.Scene) {
+/** Tile body colors per skin: [hi, base, shade, deep] and ink overrides by tile color. */
+export const TILE_SKINS: Record<string, { body: [string, string, string, string]; ink?: Record<number, [string, string]> }> = {
+  "tile.classic": { body: [PAL.ivoryHi, PAL.ivory, PAL.ivoryShade, PAL.ivoryDeep] },
+  "tile.mint": { body: ["#effff6", "#cdeedd", "#9fcfb8", "#6f9f88"] },
+  "tile.night": { body: ["#4a4a66", "#34344a", "#24243a", "#15152a"], ink: { 3: ["#e4e4f0", "#8a8aa8"] } },
+  "tile.sakura": { body: ["#fff3f6", "#f8d6df", "#e0a9b8", "#b47a8a"] },
+  "tile.gold": { body: ["#fff4c8", "#f2c14e", "#c48a1c", "#8a5a0a"], ink: { 1: ["#b04a10", "#6a2a08"] } },
+};
+
+let activeSkin = "tile.classic";
+
+export function tileKey(color: number, value: number, joker: boolean, mini = false, skin = activeSkin) {
+  return `${skin}:${mini ? "m" : "t"}-${joker ? "j" : `${color}-${value}`}`;
+}
+
+/** Switch the tile skin used by tileKey(), drawing its textures on first use. */
+export function useTileSkin(scene: Phaser.Scene, skin: string) {
+  activeSkin = ensureTileSkin(scene, skin);
+}
+
+/** Draw a skin's textures if needed (without switching to it). Returns the valid skin id. */
+export function ensureTileSkin(scene: Phaser.Scene, skin: string): string {
+  if (!TILE_SKINS[skin]) skin = "tile.classic";
+  if (!scene.textures.exists(tileKey(0, 1, false, false, skin))) buildTileSet(scene, skin);
+  return skin;
+}
+
+function buildTileSet(scene: Phaser.Scene, skin: string) {
   const tex = scene.textures;
+  const def = TILE_SKINS[skin]!;
+  const [hi, base, shade, deep] = def.body;
   for (const mini of [false, true]) {
     const w = mini ? MINI_W : TILE_W;
     const h = mini ? MINI_H : TILE_H;
@@ -63,12 +89,12 @@ export function buildTextures(scene: Phaser.Scene) {
     for (const [c, v, joker] of faces) {
       const [cv, ctx] = canvas(w + 1, h + 1);
       rect(ctx, "rgba(27,20,36,0.35)", 2, 2, w - 1, h - 1); // drop shadow
-      celBlock(ctx, 0, 0, w, h, PAL.ivoryHi, PAL.ivory, PAL.ivoryShade, PAL.ivoryDeep, thick);
+      celBlock(ctx, 0, 0, w, h, hi, base, shade, deep, thick);
       const faceH = h - thick;
       if (joker) {
         star(ctx, Math.floor(w / 2), Math.floor(faceH / 2), PAL.gold, PAL.goldShade);
       } else {
-        const [ink, inkShade] = TILE_INK[c]!;
+        const [ink, inkShade] = def.ink?.[c] ?? TILE_INK[c]!;
         const s = String(v);
         if (mini) {
           const x = Math.floor((w - textWidth(s, 1)) / 2);
@@ -79,15 +105,50 @@ export function buildTextures(scene: Phaser.Scene) {
           const x = Math.floor((w - tw) / 2);
           drawBigNumber(ctx, v, x, 4, inkShade);
           drawBigNumber(ctx, v, x, 3, ink);
-          // Color pip below the number.
           rect(ctx, inkShade, 6, 15, 4, 2);
           rect(ctx, ink, 6, 14, 4, 2);
         }
       }
-      tex.addCanvas(tileKey(c, v, joker, mini), cv);
+      tex.addCanvas(tileKey(c, v, joker, mini, skin), cv);
     }
   }
+}
 
+/** Felt colors per table: [hi, base, shade, deep]. */
+export const TABLES: Record<string, [string, string, string, string]> = {
+  "table.green": [PAL.feltHi, PAL.felt, PAL.feltShade, PAL.feltDeep],
+  "table.navy": ["#3f5f9a", "#2f4a7a", "#253b63", "#1b2c4d"],
+  "table.crimson": ["#9a3f4a", "#7a2f3a", "#632530", "#4d1b24"],
+  "table.violet": ["#6f4f9a", "#583c7a", "#463063", "#35234d"],
+  "table.walnut": ["#8a6a4a", "#6e5236", "#583f28", "#42301d"],
+};
+
+/** Texture key for a table felt, drawing it on first use. */
+export function tableKey(scene: Phaser.Scene, id: string): string {
+  if (!TABLES[id]) id = "table.green";
+  const key = `felt:${id}`;
+  if (scene.textures.exists(key)) return key;
+  const [hi, base, shade, deep] = TABLES[id]!;
+  const [cv, ctx] = canvas(GAME_W, GAME_H);
+  rect(ctx, deep, 0, 0, GAME_W, GAME_H);
+  const cx = GAME_W / 2;
+  const cy = 210;
+  for (let y = 0; y < GAME_H; y++)
+    for (let x = 0; x < GAME_W; x++) {
+      const d = Math.hypot(x - cx, (y - cy) / 1.35);
+      const dd = d + ((x + y) % 2 === 0 ? 4 : -4);
+      const col = dd < 95 ? hi : dd < 150 ? base : dd < 200 ? shade : deep;
+      if (col !== deep) rect(ctx, col, x, y, 1, 1);
+    }
+  for (let i = 0; i < 400; i++) rect(ctx, "rgba(255,255,255,0.06)", (i * 97) % GAME_W, (i * 61 + (i % 7) * 13) % 360, 1, 1);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
+/** Builds the shared textures once at boot. Skins and felts are drawn lazily. */
+export function buildTextures(scene: Phaser.Scene) {
+  const tex = scene.textures;
+  useTileSkin(scene, "tile.classic");
   // Tile back (pile).
   {
     const [cv, ctx] = canvas(TILE_W + 1, TILE_H + 1);
@@ -104,28 +165,6 @@ export function buildTextures(scene: Phaser.Scene) {
     tex.addCanvas("okey-mark", cv);
   }
 
-  // Table: felt with dithered cel bands and a wooden rim.
-  {
-    const [cv, ctx] = canvas(GAME_W, GAME_H);
-    rect(ctx, PAL.feltDeep, 0, 0, GAME_W, GAME_H);
-    const cx = GAME_W / 2;
-    const cy = 210;
-    for (let y = 0; y < GAME_H; y++)
-      for (let x = 0; x < GAME_W; x++) {
-        const d = Math.hypot((x - cx) / 1.0, (y - cy) / 1.35);
-        const dither = (x + y) % 2 === 0 ? 4 : -4;
-        const col = d + dither < 95 ? PAL.feltHi : d + dither < 150 ? PAL.felt : d + dither < 200 ? PAL.feltShade : PAL.feltDeep;
-        if (col !== PAL.feltDeep) rect(ctx, col, x, y, 1, 1);
-      }
-    // Felt weave specks.
-    for (let i = 0; i < 400; i++) {
-      const x = (i * 97) % GAME_W;
-      const y = (i * 61 + (i % 7) * 13) % 360;
-      rect(ctx, "rgba(255,255,255,0.06)", x, y, 1, 1);
-    }
-    tex.addCanvas("table", cv);
-  }
-
   // Rack board: 2 rows of 15 slots.
   {
     const w = 284;
@@ -140,6 +179,18 @@ export function buildTextures(scene: Phaser.Scene) {
     for (let i = 0; i < 9; i++) rect(ctx, PAL.woodShade, 10 + i * 31, 3 + (i % 3) * 9, 12, 1);
     tex.addCanvas("rack", cv);
   }
+
+  // Coin icon.
+  {
+    const [cv, ctx] = canvas(7, 7);
+    const px = ["..ooo..", ".oYYYo.", "oYHYYYo", "oYHYDYo", "oYYYDYo", ".oDDDo.", "..ooo.."];
+    const col: Record<string, string> = { o: PAL.ink, Y: PAL.gold, H: "#fff1b8", D: PAL.goldShade };
+    px.forEach((row, y) => [...row].forEach((ch, x) => ch !== "." && rect(ctx, col[ch]!, x, y, 1, 1)));
+    tex.addCanvas("coin", cv);
+  }
+
+  // Gift sprites.
+  for (const [id, cv] of Object.entries(giftCanvases())) tex.addCanvas(`gift:${id}`, cv);
 
   // Slot highlight for drop targets.
   {
@@ -186,4 +237,50 @@ export function panelTexture(scene: Phaser.Scene, w: number, h: number, base = "
   celBlock(ctx, 0, 0, w, h, "#6a5880", base, "#2f243a", PAL.ink, 3);
   scene.textures.addCanvas(key, cv);
   return key;
+}
+
+/** Pixel maps for gifts. o = ink outline, other letters map to colors. */
+const GIFT_MAPS: Record<string, { map: string[]; colors: Record<string, string> }> = {
+  tea: {
+    map: [
+      "..oooooooo..", "..oWRRRRRo..", "...oWRRRo...", "...oRRRRo...", "..oRRRRRRo..", "..oWRRRRRo..",
+      "...oRRRRo...", "....oooo....", ".oooooooooo.", "oWWWWWWWWWWo", ".oSSSSSSSSo.", "..oooooooo..",
+    ],
+    colors: { o: PAL.ink, R: "#c0451f", W: "#ffffff", S: "#c9c9d6" },
+  },
+  rose: {
+    map: [
+      "...oooo.....", "..oRRRRo....", ".oRrRRrRo...", ".oRRrrRRo...", ".oRRRRRRo...", "..oRRRRo....",
+      "...ooGo.....", "..oGGGo.oo..", "....oGooGGo.", "....oGo.oo..", "....oGo.....", "....ooo.....",
+    ],
+    colors: { o: PAL.ink, R: "#d93a32", r: "#8e1d1a", G: "#4f9a3f" },
+  },
+  trophy: {
+    map: [
+      "..oooooooo..", "ooYHYYYYYYoo", "oYoHYYYYYoYo", "oYoYYYYYYoYo", ".ooYYYYYYoo.", "...oYYYYo...",
+      "....oYYo....", ".....oo.....", "....oYYo....", "...oooooo...", "..oDDDDDDo..", "..oooooooo..",
+    ],
+    colors: { o: PAL.ink, Y: PAL.gold, H: "#fff1b8", D: PAL.goldShade },
+  },
+};
+
+function giftCanvases(): Record<string, HTMLCanvasElement> {
+  const out: Record<string, HTMLCanvasElement> = {};
+  for (const [id, g] of Object.entries(GIFT_MAPS)) {
+    const [cv, ctx] = canvas(12, 12);
+    g.map.forEach((row, y) => [...row].forEach((ch, x) => ch !== "." && g.colors[ch] && rect(ctx, g.colors[ch]!, x, y, 1, 1)));
+    out[id] = cv;
+  }
+  // Simit: a sesame ring, drawn from distance bands.
+  const [cv, ctx] = canvas(12, 12);
+  for (let y = 0; y < 12; y++)
+    for (let x = 0; x < 12; x++) {
+      const d = Math.hypot(x - 5.5, y - 5.5);
+      if (d > 5.9 || d < 1.6) continue;
+      const edge = d > 5.0 || d < 2.4;
+      const seed = (x * 7 + y * 13) % 5 === 0;
+      rect(ctx, edge ? PAL.ink : seed ? "#f3dfa6" : d < 3.6 ? "#d98a3e" : "#b8692e", x, y, 1, 1);
+    }
+  out.simit = cv;
+  return out;
 }

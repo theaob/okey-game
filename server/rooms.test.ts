@@ -109,3 +109,63 @@ describe("rooms", () => {
     expect(lobby.rooms.size).toBe(0);
   });
 });
+
+describe("profiles, shop and gifts", () => {
+  it("buys, equips, and rejects what you can't afford", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "profile" });
+    expect(a.last("profile")!.profile.coins).toBe(100);
+    a.send({ t: "buy", item: "tile.gold" });
+    expect(a.last("error")!.msg).toBe("not enough coins");
+    a.send({ t: "equip", item: "tile.night" });
+    expect(a.last("error")!.msg).toBe("locked");
+    a.send({ t: "daily" });
+    expect(a.last("profile")!.profile.coins).toBe(150);
+  });
+
+  it("credits a verified purchase exactly once", async () => {
+    const { testVerifier } = await import("./billing");
+    const { ProfileStore } = await import("./profiles");
+    const lobby = new Lobby(new FakeTimers(), new ProfileStore(null), testVerifier);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "iap", product: "coins_500", token: "test-abc" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.last("profile")!.profile.coins).toBe(600);
+    a.send({ t: "iap", product: "coins_500", token: "test-abc" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.last("profile")!.profile.coins).toBe(600);
+    a.send({ t: "iap", product: "coins_500", token: "forged" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.last("iapDone")).toEqual({ t: "iapDone", token: "forged", ok: false });
+    expect(a.last("profile")!.profile.coins).toBe(600);
+  });
+
+  it("sends gifts at the table and charges the sender", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code: a.last("room")!.code });
+    a.send({ t: "start" });
+    a.send({ t: "gift", to: 1, gift: "simit" });
+    expect(b.last("gift")).toEqual({ t: "gift", from: 0, to: 1, gift: "simit" });
+    expect(a.last("profile")!.profile.coins).toBe(75);
+    a.send({ t: "gift", to: 0, gift: "tea" });
+    expect(a.last("error")!.msg).toBe("no one to gift");
+    a.send({ t: "gift", to: 2, gift: "trophy" });
+    expect(a.last("error")!.msg).toBe("not enough coins");
+  });
+
+  it("awards XP and coins to humans when an online round ends", () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    a.send({ t: "start" });
+    timers.advance(30_000 * 60);
+    const p = lobby.store.get("aaaaaaaaaaaaaaaa");
+    expect(p.rounds).toBeGreaterThanOrEqual(1);
+    expect(p.xp).toBeGreaterThanOrEqual(10);
+  });
+});

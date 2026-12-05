@@ -1,7 +1,8 @@
 import Phaser from "phaser";
 import { OnlineController, RoomState } from "./controller";
 import { PAL } from "./palette";
-import { GAME_W, panelTexture } from "./textures";
+import { account } from "./account";
+import { GAME_W, panelTexture, tableKey } from "./textures";
 import { makeButton, makeLabel } from "./ui";
 
 /** An HTML text input pinned over the canvas at game coordinates. */
@@ -44,7 +45,7 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   create() {
-    this.add.image(0, 0, "table").setOrigin(0);
+    this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     makeLabel(this, GAME_W / 2, 60, "PLAY ONLINE", PAL.gold, 3);
     makeButton(this, 22, 10, 36, "BACK", () => this.exit());
     this.msg = makeLabel(this, GAME_W / 2, 470, " ", PAL.ivory);

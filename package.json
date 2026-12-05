@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@capacitor/core": "^8.6.3",
+    "@capgo/native-purchases": "^8.11.2",
     "phaser": "^4.2.1",
     "ws": "^8.23.1"
   },

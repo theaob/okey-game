@@ -2,6 +2,8 @@ import { Action, Match } from "../core/match";
 import { PLAYERS } from "../core/okey101";
 import { TableView, viewFor } from "../core/view";
 import type { ClientMsg, SeatSummary, ServerMsg } from "../net/protocol";
+import { account } from "./account";
+import { serverUrl, storedToken } from "./net";
 
 /** The game screen talks only to this, so it works the same offline and online. */
 export interface Controller {
@@ -66,22 +68,6 @@ export class LocalController implements Controller {
   }
 }
 
-export function serverUrl(): string {
-  const env = import.meta.env.VITE_SERVER_URL as string | undefined;
-  if (env) return env;
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.hostname || "localhost"}:8787`;
-}
-
-function storedToken(): string {
-  let t = localStorage.getItem("okey.token") ?? "";
-  if (!/^[a-z0-9]{16,40}$/.test(t)) {
-    t = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-    localStorage.setItem("okey.token", t);
-  }
-  return t;
-}
-
 export interface RoomState {
   code: string;
   seats: (SeatSummary | null)[];
@@ -98,6 +84,7 @@ export class OnlineController implements Controller {
   onError: (msg: string) => void = () => {};
   onRoom: (r: RoomState) => void = () => {};
   onClose: () => void = () => {};
+  onGift: (from: number, to: number, gift: string) => void = () => {};
   private ws: WebSocket | null = null;
   private queue: ClientMsg[] = [];
   private closedByUs = false;
@@ -139,6 +126,9 @@ export class OnlineController implements Controller {
   nextRound() {
     this.send({ t: "next" });
   }
+  gift(to: number, gift: string) {
+    this.send({ t: "gift", to, gift });
+  }
   leave() {
     this.lastCode = "";
     this.send({ t: "leave" });
@@ -168,6 +158,12 @@ export class OnlineController implements Controller {
         break;
       case "error":
         this.onError(m.msg);
+        break;
+      case "gift":
+        this.onGift(m.from, m.to, m.gift);
+        break;
+      case "profile":
+        account.applyProfile(m.profile);
         break;
     }
   }

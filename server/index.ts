@@ -1,10 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
-import { Lobby, Session } from "./rooms";
+import { verifierFromEnv } from "./billing";
+import { ProfileStore } from "./profiles";
+import { Lobby, Session, realTimers } from "./rooms";
 
 const PORT = Number(process.env.PORT ?? 8787);
-const lobby = new Lobby();
+const store = ProfileStore.fromEnv();
+const lobby = new Lobby(realTimers, store, verifierFromEnv());
+for (const sig of ["SIGINT", "SIGTERM"] as const)
+  process.on(sig, () => {
+    store.close();
+    process.exit(0);
+  });
 
 const http = createServer((req, res) => {
   if (req.url === "/health") {

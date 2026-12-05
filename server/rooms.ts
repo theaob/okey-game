@@ -1,9 +1,12 @@
+import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS } from "../src/core/economy";
 import { Match } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
   BOT_DELAY_MS, ClientMsg, DROPPED_DELAY_MS, NEXT_ROUND_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
+import { PurchaseVerifier, noVerifier } from "./billing";
+import { ProfileStore } from "./profiles";
 
 /** Anything that can receive messages (a WebSocket in production, a stub in tests). */
 export interface Conn {
@@ -39,7 +42,12 @@ export class Room {
   private timer: unknown = null;
   private deadline: number | null = null;
 
-  constructor(readonly code: string, private timers: Timers, private onEmpty: (r: Room) => void) {}
+  constructor(
+    readonly code: string,
+    private timers: Timers,
+    private onEmpty: (r: Room) => void,
+    private store: ProfileStore,
+  ) {}
 
   seatOf(token: string): number {
     return this.seats.findIndex((s) => s?.token === token);
@@ -123,6 +131,35 @@ export class Room {
     }
   }
 
+  private awarded = 0;
+
+  /** Give XP and coins to the humans at the table, once per round. */
+  private awardRound(): void {
+    const m = this.match!;
+    if (this.awarded === m.roundNo) return;
+    this.awarded = m.roundNo;
+    this.seats.forEach((s, i) => {
+      if (!s || s.bot) return;
+      const p = this.store.get(s.token);
+      awardRound(p, "online", m.round.winner === i);
+      this.store.touch();
+      s.conn?.send({ t: "profile", profile: p });
+    });
+  }
+
+  gift(token: string, to: number, giftId: string): string | null {
+    const from = this.seatOf(token);
+    if (from < 0) return "not in this room";
+    if (!Number.isInteger(to) || to < 0 || to >= PLAYERS || to === from || !this.seats[to]) return "no one to gift";
+    const p = this.store.get(token);
+    const res = spendOnGift(p, giftId);
+    if (!res.ok) return res.error;
+    this.store.touch();
+    this.seats[from]!.conn?.send({ t: "profile", profile: p });
+    for (const s of this.seats) s?.conn?.send({ t: "gift", from, to, gift: giftId });
+    return null;
+  }
+
   private nextRound(): void {
     this.match!.startRound();
     this.schedule();
@@ -137,6 +174,7 @@ export class Room {
     const m = this.match;
     if (!m) return;
     if (m.over) {
+      this.awardRound();
       this.timer = this.timers.set(() => this.nextRound(), NEXT_ROUND_MS);
       return;
     }
@@ -172,14 +210,18 @@ export class Room {
 
 export class Lobby {
   rooms = new Map<string, Room>();
-  constructor(private timers: Timers = realTimers) {}
+  constructor(
+    private timers: Timers = realTimers,
+    readonly store: ProfileStore = new ProfileStore(null),
+    readonly verifier: PurchaseVerifier = noVerifier,
+  ) {}
 
   create(): Room {
     let code: string;
     do {
       code = Array.from({ length: ROOM_CODE_LEN }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
     } while (this.rooms.has(code));
-    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code));
+    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code), this.store);
     this.rooms.set(code, room);
     return room;
   }
@@ -215,6 +257,8 @@ export class Session {
       return null;
     }
     if (!this.token) return "say hello first";
+    const econ = this.economy(msg);
+    if (econ !== undefined) return econ;
     if (msg.t === "create" || msg.t === "join") {
       if (this.room) this.leave();
       const room = msg.t === "create" ? this.lobby.create() : this.lobby.get(String(msg.code ?? ""));
@@ -231,6 +275,59 @@ export class Session {
     }
     if (!this.room) return "not in a room";
     return this.room.handle(this.token, msg);
+  }
+
+  /** Profile and shop messages. Returns undefined when msg isn't one of them. */
+  private economy(msg: ClientMsg): string | null | undefined {
+    const store = this.lobby.store;
+    const p = store.get(this.token);
+    const done = (res: { ok: boolean; error?: string }) => {
+      if (!res.ok) return res.error ?? "failed";
+      store.touch();
+      this.conn.send({ t: "profile", profile: p });
+      return null;
+    };
+    switch (msg.t) {
+      case "profile":
+        this.conn.send({ t: "profile", profile: p });
+        return null;
+      case "buy":
+        return done(buyItem(p, String(msg.item)));
+      case "equip":
+        return done(equipItem(p, String(msg.item)));
+      case "daily":
+        return done(claimDaily(p, Date.now()));
+      case "solo": {
+        // Offline rounds can't be verified, so they pay less and are rate limited.
+        if (Date.now() - p.lastSolo < REWARDS.soloCooldownMs) return null;
+        p.lastSolo = Date.now();
+        awardRound(p, "solo", msg.won === true);
+        return done({ ok: true });
+      }
+      case "iap": {
+        const pack = COIN_PACKS.find((c) => c.productId === msg.product);
+        const token = String(msg.token ?? "");
+        if (!pack || !token) return "unknown product";
+        void this.lobby.verifier.verify(pack.productId, token).then(
+          (ok) => {
+            const credited = ok && store.claimPurchaseToken(token);
+            if (credited) p.coins += pack.coins;
+            if (credited) store.touch();
+            // A token we already credited counts as done, so the client stops retrying.
+            this.conn.send({ t: "iapDone", token, ok: ok });
+            this.conn.send({ t: "profile", profile: p });
+          },
+          () => this.conn.send({ t: "error", msg: "could not verify purchase" }),
+        );
+        return null;
+      }
+      case "gift":
+        if (!this.room) return "not in a room";
+        if (!GIFTS.some((g) => g.id === msg.gift)) return "no such gift";
+        return this.room.gift(this.token, Number(msg.to), String(msg.gift));
+      default:
+        return undefined;
+    }
   }
 
   leave(): void {
