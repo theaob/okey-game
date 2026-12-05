@@ -1,0 +1,10 @@
+# Run the Okey room server: docker compose up -d
+services:
+  okey-server:
+    image: ghcr.io/theaob/okey-server:latest
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      PORT: "8787"
+    restart: unless-stopped

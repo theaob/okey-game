@@ -45,13 +45,26 @@ with the same `src/core` engine, and only sends each player their own rack.
 
 ### Deploying the server
 
+The server ships as a Docker image. CI builds and smoke-tests it on every PR
+that touches it, and publishes it to GitHub Container Registry on pushes to
+`main` (`latest` and `sha-<commit>` tags) and on `v*` tags.
+
 ```sh
+# Pull and run the published image (log in first if the package is private:
+# echo $TOKEN | docker login ghcr.io -u theaob --password-stdin)
+docker run -d --name okey -p 8787:8787 --restart unless-stopped ghcr.io/theaob/okey-server:latest
+
+# Or build locally
 docker build -t okey-server .
 docker run -p 8787:8787 okey-server
+
+# Or with compose
+docker compose up -d
 ```
 
-Any host that runs a container and supports WebSockets works (Fly.io, Render,
-Railway, a VPS). Put it behind TLS and build the app with the server URL:
+Any host that runs containers and supports WebSockets works (Fly.io, Render,
+Railway, a VPS). Put it behind TLS (a reverse proxy like Caddy, or the host's
+built-in HTTPS) and build the app with the server URL:
 
 ```sh
 VITE_SERVER_URL=wss://your-server.example npm run build && npx cap sync android
