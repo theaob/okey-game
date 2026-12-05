@@ -7,7 +7,18 @@ export const TILE_H = 22;
 export const MINI_W = 14;
 export const MINI_H = 19;
 export const GAME_W = 288;
-export const GAME_H = 512;
+/** Design height; the real height grows with taller phones (see fitGameHeight). */
+export const BASE_H = 512;
+export let GAME_H = BASE_H;
+/** Extra height beyond the design height, used to anchor bottom UI. */
+export let EXTRA_H = 0;
+
+/** Match the game's height to the screen's aspect ratio so it fills the phone. */
+export function fitGameHeight(viewW: number, viewH: number): number {
+  GAME_H = Math.max(BASE_H, Math.min(720, Math.round((GAME_W * viewH) / Math.max(1, viewW))));
+  EXTRA_H = GAME_H - BASE_H;
+  return GAME_H;
+}
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement("canvas");
@@ -133,7 +144,7 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
   const [cv, ctx] = canvas(GAME_W, GAME_H);
   rect(ctx, deep, 0, 0, GAME_W, GAME_H);
   const cx = GAME_W / 2;
-  const cy = 210;
+  const cy = Math.round(GAME_H * 0.41);
   for (let y = 0; y < GAME_H; y++)
     for (let x = 0; x < GAME_W; x++) {
       const d = Math.hypot(x - cx, (y - cy) / 1.35);
@@ -141,7 +152,7 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
       const col = dd < 95 ? hi : dd < 150 ? base : dd < 200 ? shade : deep;
       if (col !== deep) rect(ctx, col, x, y, 1, 1);
     }
-  for (let i = 0; i < 400; i++) rect(ctx, "rgba(255,255,255,0.06)", (i * 97) % GAME_W, (i * 61 + (i % 7) * 13) % 360, 1, 1);
+  for (let i = 0; i < 400; i++) rect(ctx, "rgba(255,255,255,0.06)", (i * 97) % GAME_W, (i * 61 + (i % 7) * 13) % (GAME_H - 150), 1, 1);
   scene.textures.addCanvas(key, cv);
   return key;
 }

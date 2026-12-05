@@ -4,7 +4,7 @@ import { account } from "./account";
 import { PAL, hex } from "./palette";
 import { CoinOffer, buyCoinPack, coinOffers } from "./store";
 import { GAME_W, TABLES, ensureTileSkin, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
-import { makeButton, makeLabel } from "./ui";
+import { centerOnTallScreens, makeButton, makeLabel, topY } from "./ui";
 
 type Tab = "tile" | "table" | "coins";
 
@@ -22,10 +22,10 @@ export class ShopScene extends Phaser.Scene {
 
   create() {
     account.connect();
-    this.bg = this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    makeButton(this, 32, 18, 58, "BACK", () => this.scene.start("menu"));
+    this.bg = this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
+    makeButton(this, 32, topY(18), 58, "BACK", () => this.scene.start("menu"));
     makeLabel(this, GAME_W / 2, 50, "SHOP", PAL.gold, 3);
-    this.add.image(GAME_W - 70, 18, "coin").setScale(2);
+    this.add.image(GAME_W - 70, topY(18), "coin").setScale(2);
     const tabs: [Tab, string, number][] = [["tile", "TILES", 50], ["table", "TABLES", 144], ["coins", "COINS", 238]];
     for (const [t, label, x] of tabs) makeButton(this, x, 84, 88, label, () => this.show(t));
     const off1 = account.onChange(() => this.show(this.tab));
@@ -45,7 +45,7 @@ export class ShopScene extends Phaser.Scene {
     this.bg.setTexture(tableKey(this, p.equipped.table));
     useTileSkin(this, p.equipped.tile);
     this.coinsLbl?.destroy();
-    this.coinsLbl = makeLabel(this, GAME_W - 60, 18, `${p.coins}`, PAL.gold, 2).setOrigin(0, 0.5);
+    this.coinsLbl = makeLabel(this, GAME_W - 60, topY(18), `${p.coins}`, PAL.gold, 2).setOrigin(0, 0.5);
     if (tab === "coins") return this.showCoins();
 
     COSMETICS.filter((c) => c.kind === tab).forEach((item, i) => this.itemRow(item, 136 + i * 62));

@@ -4,13 +4,16 @@ import { GameScene } from "./game/GameScene";
 import { LobbyScene } from "./game/LobbyScene";
 import { MenuScene } from "./game/MenuScene";
 import { ShopScene } from "./game/ShopScene";
-import { GAME_H, GAME_W } from "./game/textures";
+import { GAME_W, fitGameHeight } from "./game/textures";
+
+const host = document.getElementById("game")!;
+const height = fitGameHeight(host.clientWidth || innerWidth, host.clientHeight || innerHeight);
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: "game",
   width: GAME_W,
-  height: GAME_H,
+  height,
   backgroundColor: "#1b4d37",
   pixelArt: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
