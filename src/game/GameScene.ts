@@ -1,14 +1,14 @@
 import Phaser from "phaser";
-import { playAiTurn } from "../core/ai";
 import { bestMelds, bestPairs } from "../core/analyze";
 import { isPair, meldValue } from "../core/meld";
-import { OPEN_PAIRS, OPEN_THRESHOLD, Okey101Round, PLAYERS, Result } from "../core/okey101";
+import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
 import { Tile, faceOf, isWild } from "../core/tile";
+import { TableView } from "../core/view";
+import { Controller, LocalController } from "./controller";
 import { PAL } from "./palette";
 import { GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tileKey } from "./textures";
 import { makeButton, makeLabel } from "./ui";
 
-const HUMAN = 0;
 const SLOTS = 15;
 const ROWS = 2;
 const RACK_X = 2;
@@ -17,180 +17,169 @@ const SLOT_X0 = RACK_X + 6;
 const SLOT_DX = 18;
 const ROW_Y = [RACK_Y + 6, RACK_Y + 33];
 const TABLE = { x: 40, y: 72, w: 208, h: 240 };
-const NAMES = ["YOU", "BOT 1", "BOT 2", "BOT 3"];
-const AI_DELAY = 650;
 
-/** Where each player's badge and discard pile sit. Turn order runs counter-clockwise. */
+/** Screen positions by seat relative to you (0 = you, then counter-clockwise). */
 const SEAT = [
   { badge: [144, 0], discard: [262, 350] },
-  { badge: [266, 236], discard: [266, 150] },
+  { badge: [261, 236], discard: [266, 150] },
   { badge: [144, 30], discard: [62, 30] },
-  { badge: [22, 236], discard: [26, 350] },
+  { badge: [27, 236], discard: [26, 350] },
 ] as const;
 
-type TileSprite = Phaser.GameObjects.Image & { tile: Tile };
+type TileSprite = Phaser.GameObjects.Image & { tileId: number };
 
 export class GameScene extends Phaser.Scene {
-  private round!: Okey101Round;
-  private roundNo = 1;
-  private dealer = HUMAN;
-  private totals = [0, 0, 0, 0];
-  /** Rack layout: ROWS * SLOTS cells, each a tile or null. */
-  private slots: (Tile | null)[] = [];
+  private ctl!: Controller;
+  private v!: TableView;
+  /** Rack layout: ROWS * SLOTS cells holding tile ids. */
+  private slots: (number | null)[] = [];
+  private tiles = new Map<number, Tile>();
   private sprites = new Map<number, TileSprite>();
   private dynamic: Phaser.GameObjects.GameObject[] = [];
+  private overlay: Phaser.GameObjects.GameObject[] = [];
   private openBtn!: ReturnType<typeof makeButton>;
   private status!: Phaser.GameObjects.Image;
-  private busy = false;
+  private timerLabel!: Phaser.GameObjects.Image;
   private meldBounds: { x: number; y: number; w: number; h: number }[] = [];
+  private lastRound = 0;
+  private errorUntil = 0;
 
   constructor() {
     super("game");
   }
 
+  init(data: { controller?: Controller }) {
+    this.ctl = data.controller ?? new LocalController();
+    this.slots = Array(SLOTS * ROWS).fill(null);
+    this.sprites.clear();
+    this.tiles.clear();
+    this.dynamic = [];
+    this.overlay = [];
+    this.lastRound = 0;
+  }
+
   create() {
     this.add.image(0, 0, "table").setOrigin(0);
     this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
-    makeButton(this, 22, 10, 36, "MENU", () => this.scene.start("menu"));
+    makeButton(this, 22, 10, 36, "MENU", () => {
+      this.ctl.leave();
+      this.scene.start("menu");
+    });
     makeButton(this, 44, 470, 80, "SORT", () => this.autoSort("melds"));
     makeButton(this, 128, 470, 80, "PAIRS", () => this.autoSort("pairs"));
     this.openBtn = makeButton(this, 226, 470, 112, "OPEN 0", () => this.onOpenOrLay(), false);
     this.status = this.add.image(GAME_W / 2, 498, labelTexture(this, " "));
+    this.timerLabel = this.add.image(GAME_W / 2, 330, labelTexture(this, " ")).setDepth(5);
 
-    // Tap the pile to draw.
     const pile = this.add.image(122, 350, "tile-back").setInteractive({ useHandCursor: true });
-    pile.on("pointerup", () => this.humanDrawPile());
+    pile.on("pointerup", () => this.myTurn("draw") && this.ctl.act({ type: "drawPile" }));
 
-    this.input.on("dragstart", (_p: Phaser.Input.Pointer, obj: TileSprite) => {
-      obj.setDepth(100);
-      obj.setData("from", [obj.x, obj.y]);
+    this.input.on("dragstart", (_p: Phaser.Input.Pointer, obj: TileSprite) => obj.setDepth(100));
+    this.input.on("drag", (_p: Phaser.Input.Pointer, obj: TileSprite, x: number, y: number) => {
+      obj.setPosition(x, y);
+      this.moveMark(obj);
     });
-    this.input.on("drag", (_p: Phaser.Input.Pointer, obj: TileSprite, x: number, y: number) => obj.setPosition(x, y));
     this.input.on("dragend", (_p: Phaser.Input.Pointer, obj: TileSprite) => this.onDrop(obj));
 
-    this.startRound();
+    this.ctl.onUpdate = (v) => this.update_(v);
+    this.ctl.onError = (msg) => this.say(msg.toUpperCase(), PAL.danger, true);
+    if (this.ctl.view) this.update_(this.ctl.view);
+    if (this.ctl instanceof LocalController) this.ctl.start();
+
+    // Turn countdown for online games.
+    this.time.addEvent({ delay: 250, loop: true, callback: () => this.tickTimer() });
   }
 
-  // ---------- round flow ----------
+  // ---------- state updates ----------
 
-  private startRound() {
-    this.round = new Okey101Round(this.dealer);
-    for (const s of this.sprites.values()) s.destroy();
-    this.sprites.clear();
-    this.slots = Array(SLOTS * ROWS).fill(null);
-    this.round.racks[HUMAN]!.forEach((t, i) => (this.slots[i] = t));
-    this.autoSort("melds");
+  private update_(v: TableView) {
+    const newRound = v.roundNo !== this.lastRound;
+    this.v = v;
+    this.tiles = new Map(v.myRack.map((t) => [t.id, t]));
+    if (newRound) {
+      this.lastRound = v.roundNo;
+      for (const o of this.overlay) o.destroy();
+      this.overlay = [];
+      this.slots = Array(SLOTS * ROWS).fill(null);
+      v.myRack.forEach((t, i) => (this.slots[i] = t.id));
+      this.autoSort("melds");
+    } else this.syncRack();
     this.render();
-    this.continueTurns();
+    if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0) this.showRoundOver();
   }
 
-  /** Run bots until it's the human's turn or the round ends. */
-  private continueTurns() {
-    const r = this.round;
-    if (r.phase === "roundOver") return this.showRoundOver();
-    if (r.current === HUMAN) {
-      this.busy = false;
-      this.render();
-      return;
-    }
-    this.busy = true;
-    this.render();
-    this.time.delayedCall(AI_DELAY, () => {
-      const p = r.current;
-      playAiTurn(r, p);
-      this.flashDiscard(p);
-      this.continueTurns();
-    });
+  private rel(p: number) {
+    return (p - this.v.seat + PLAYERS) % PLAYERS;
   }
 
-  private humanDrawPile() {
-    const r = this.round;
-    if (this.busy || r.current !== HUMAN || r.phase !== "draw") return;
-    if (!r.drawFromPile(HUMAN).ok) return this.continueTurns();
-    this.syncRack();
-    this.render();
+  private myTurn(phase?: "draw" | "discard") {
+    const v = this.v;
+    return !!v && v.current === v.seat && v.phase !== "roundOver" && (!phase || v.phase === phase);
   }
 
-  private humanTakeDiscard() {
-    const r = this.round;
-    if (this.busy || r.current !== HUMAN) return;
-    if (r.phase === "draw" && r.drawFromDiscard(HUMAN).ok) {
-      this.syncRack();
-      this.say("USE THAT TILE ON THE TABLE THIS TURN", PAL.gold);
-      this.render(false);
-    } else if (r.mustPlay) {
-      r.undoDiscardTake(HUMAN);
-      this.syncRack();
-      this.render();
-    }
+  private leftOf(p: number) {
+    return (p + PLAYERS - 1) % PLAYERS;
+  }
+
+  private onTakeDiscard() {
+    const v = this.v;
+    if (!this.myTurn()) return;
+    if (v.phase === "draw") {
+      this.ctl.act({ type: "drawDiscard" });
+      this.say("USE THAT TILE ON THE TABLE THIS TURN", PAL.gold, true);
+    } else if (v.mustPlayId !== null) this.ctl.act({ type: "undoTake" });
   }
 
   private onOpenOrLay() {
-    const r = this.round;
-    if (this.busy || r.current !== HUMAN || r.phase !== "discard") return;
+    const v = this.v;
+    if (!this.myTurn("discard")) return;
     const { melds, pairs } = this.rackGroups();
-    let res: Result;
-    const none = (e: string): Result => ({ ok: false, error: e });
-    if (!r.opened[HUMAN]) {
-      const meldTotal = melds.reduce((s, m) => s + meldValue(m, r.okey), 0);
-      res = meldTotal >= OPEN_THRESHOLD ? r.open(HUMAN, melds) : r.open(HUMAN, pairs);
-    } else if (r.openedWithPairs[HUMAN]) {
-      res = none("no pairs to lay");
-      for (const p of pairs) res = r.playMeld(HUMAN, p);
-    } else {
-      res = none("no melds to lay");
-      for (const m of melds) res = r.playMeld(HUMAN, m);
-    }
-    if (!res.ok) this.say(res.error.toUpperCase(), PAL.danger);
-    this.syncRack();
-    this.render(res.ok);
+    const ids = (g: Tile[]) => g.map((t) => t.id);
+    if (!v.opened[v.seat]) {
+      const total = melds.reduce((s, m) => s + meldValue(m, v.okey), 0);
+      this.ctl.act({ type: "open", melds: (total >= OPEN_THRESHOLD ? melds : pairs).map(ids) });
+    } else for (const g of v.openedWithPairs[v.seat] ? pairs : melds) this.ctl.act({ type: "playMeld", ids: ids(g) });
   }
 
   private onDrop(obj: TileSprite) {
-    const r = this.round;
-    const t = obj.tile;
+    const v = this.v;
+    const id = obj.tileId;
     const cx = obj.x + TILE_W / 2;
     const cy = obj.y + TILE_H / 2;
     obj.setDepth(10);
-    const myTurn = !this.busy && r.current === HUMAN && r.phase === "discard";
 
-    // Discard zone.
-    const [dx, dy] = SEAT[HUMAN].discard;
+    const [dx, dy] = SEAT[0].discard;
     if (Math.abs(cx - dx) < 18 && Math.abs(cy - dy) < 20) {
-      if (myTurn) {
-        const res = r.discard(HUMAN, t);
-        if (res.ok) {
-          this.syncRack();
-          this.render();
-          this.continueTurns();
-          return;
-        }
-        this.say(res.error.toUpperCase(), PAL.danger);
-      } else this.say(r.phase === "draw" && r.current === HUMAN ? "DRAW A TILE FIRST" : "WAIT FOR YOUR TURN", PAL.danger);
+      if (this.myTurn("discard")) return this.ctl.act({ type: "discard", id });
+      this.say(this.myTurn("draw") ? "DRAW A TILE FIRST" : "WAIT FOR YOUR TURN", PAL.danger, true);
       return this.layoutRack();
     }
 
-    // Lay off onto a table meld.
     const mi = this.meldBounds.findIndex((b) => cx >= b.x - 4 && cx <= b.x + b.w + 4 && cy >= b.y - 4 && cy <= b.y + b.h + 4);
-    if (mi >= 0 && myTurn) {
-      const b = this.meldBounds[mi]!;
-      const preferEnd = cx > b.x + b.w / 2;
-      let res = r.addToMeld(HUMAN, t, mi, preferEnd);
-      if (!res.ok) res = r.addToMeld(HUMAN, t, mi, !preferEnd);
-      if (!res.ok) this.say(r.opened[HUMAN] ? res.error.toUpperCase() : "OPEN FIRST", PAL.danger);
-      this.syncRack();
-      return this.render(res.ok);
+    if (mi >= 0) {
+      if (!this.myTurn("discard")) this.say("WAIT FOR YOUR TURN", PAL.danger, true);
+      else if (!v.opened[v.seat]) this.say("OPEN FIRST", PAL.danger, true);
+      else {
+        const b = this.meldBounds[mi]!;
+        const m = v.tableMelds[mi]!;
+        const t = this.tiles.get(id)!;
+        const end = cx > b.x + b.w / 2;
+        // Pick the end that fits so the server accepts the move.
+        const fits = (atEnd: boolean) => meldValue(atEnd ? [...m.tiles, t] : [t, ...m.tiles], v.okey) >= 0;
+        const atEnd = fits(end) ? end : !end;
+        return this.ctl.act({ type: "addToMeld", id, meld: mi, atEnd });
+      }
+      return this.layoutRack();
     }
 
-    // Move within the rack.
-    const row = cy < (ROW_Y[0]! + ROW_Y[1]! + TILE_H) / 2 ? 0 : 1;
-    const col = Phaser.Math.Clamp(Math.round((obj.x - SLOT_X0) / SLOT_DX), 0, SLOTS - 1);
     if (cy > RACK_Y - 20) {
+      const row = cy < (ROW_Y[0]! + ROW_Y[1]! + TILE_H) / 2 ? 0 : 1;
+      const col = Phaser.Math.Clamp(Math.round((obj.x - SLOT_X0) / SLOT_DX), 0, SLOTS - 1);
       const to = row * SLOTS + col;
-      const from = this.slots.indexOf(t);
+      const from = this.slots.indexOf(id);
       if (from >= 0 && to !== from) {
         this.slots[from] = this.slots[to] ?? null;
-        this.slots[to] = t;
+        this.slots[to] = id;
       }
     }
     this.layoutRack();
@@ -199,27 +188,23 @@ export class GameScene extends Phaser.Scene {
 
   // ---------- rack ----------
 
-  /** Keep slots in step with the round's rack: drop missing tiles, add new ones. */
   private syncRack() {
-    const rack = this.round.racks[HUMAN]!;
-    this.slots = this.slots.map((t) => (t && rack.includes(t) ? t : null));
-    for (const t of rack) {
-      if (this.slots.includes(t)) continue;
-      // New tile: first empty slot from the right end of the bottom row.
-      let i = this.slots.lastIndexOf(null);
-      if (i < 0) i = 0;
-      this.slots[i] = t;
+    this.slots = this.slots.map((id) => (id !== null && this.tiles.has(id) ? id : null));
+    for (const id of this.tiles.keys()) {
+      if (this.slots.includes(id)) continue;
+      const i = this.slots.lastIndexOf(null);
+      this.slots[i < 0 ? 0 : i] = id;
     }
   }
 
-  /** Groups of adjacent tiles in a rack row, separated by gaps. */
   private rackGroups() {
-    const r = this.round;
+    const okey = this.v.okey;
     const groups: Tile[][] = [];
     for (let row = 0; row < ROWS; row++) {
       let cur: Tile[] = [];
       for (let c = 0; c <= SLOTS; c++) {
-        const t = c < SLOTS ? this.slots[row * SLOTS + c] : null;
+        const id = c < SLOTS ? this.slots[row * SLOTS + c] : null;
+        const t = id !== null && id !== undefined ? this.tiles.get(id) : undefined;
         if (t) cur.push(t);
         else if (cur.length) {
           groups.push(cur);
@@ -227,33 +212,34 @@ export class GameScene extends Phaser.Scene {
         }
       }
     }
-    const melds = groups.filter((g) => g.length >= 3 && meldValue(g, r.okey) >= 0);
-    const pairs = groups.filter((g) => g.length === 2 && isPair(g, r.okey));
-    return { melds, pairs };
+    return {
+      melds: groups.filter((g) => g.length >= 3 && meldValue(g, okey) >= 0),
+      pairs: groups.filter((g) => g.length === 2 && isPair(g, okey)),
+    };
   }
 
   private autoSort(kind: "melds" | "pairs") {
-    const r = this.round;
-    const rack = r.racks[HUMAN]!;
+    if (!this.v) return;
+    const okey = this.v.okey;
+    const rack = [...this.tiles.values()];
     const groups: Tile[][] = [];
     let rest: Tile[];
     if (kind === "melds") {
-      const plan = bestMelds(rack, r.okey);
+      const plan = bestMelds(rack, okey);
       groups.push(...plan.melds);
       rest = plan.leftovers;
     } else {
-      const pairs = bestPairs(rack, r.okey);
+      const pairs = bestPairs(rack, okey);
       groups.push(...pairs);
       const used = new Set(pairs.flat());
       rest = rack.filter((t) => !used.has(t));
     }
     rest.sort((a, b) => {
-      const fa = faceOf(a, r.okey);
-      const fb = faceOf(b, r.okey);
+      const fa = faceOf(a, okey);
+      const fb = faceOf(b, okey);
       return fa.color - fb.color || fa.value - fb.value;
     });
-    // Pack groups with one-slot gaps; spill leftovers after.
-    const slots: (Tile | null)[] = Array(SLOTS * ROWS).fill(null);
+    const slots: (number | null)[] = Array(SLOTS * ROWS).fill(null);
     let row = 0;
     let col = 0;
     const place = (g: Tile[], gap: boolean) => {
@@ -263,11 +249,10 @@ export class GameScene extends Phaser.Scene {
       }
       for (const t of g) {
         if (row >= ROWS) {
-          const free = slots.indexOf(null);
-          slots[free] = t;
+          slots[slots.indexOf(null)] = t.id;
           continue;
         }
-        slots[row * SLOTS + col++] = t;
+        slots[row * SLOTS + col++] = t.id;
         if (col >= SLOTS) {
           row++;
           col = 0;
@@ -276,12 +261,11 @@ export class GameScene extends Phaser.Scene {
       if (gap && col > 0) col++;
     };
     for (const g of groups) place(g, true);
-    // Leftovers grouped by color.
     for (let c = 0; c < 4; c++) {
-      const g = rest.filter((t) => faceOf(t, r.okey).color === c && !isWild(t, r.okey));
+      const g = rest.filter((t) => faceOf(t, okey).color === c && !isWild(t, okey));
       if (g.length) place(g, false);
     }
-    const wilds = rest.filter((t) => isWild(t, r.okey));
+    const wilds = rest.filter((t) => isWild(t, okey));
     if (wilds.length) place(wilds, false);
     this.slots = slots;
     this.layoutRack();
@@ -293,22 +277,21 @@ export class GameScene extends Phaser.Scene {
   }
 
   private layoutRack() {
-    const r = this.round;
+    const okey = this.v.okey;
     const live = new Set<number>();
-    this.slots.forEach((t, i) => {
+    this.slots.forEach((id, i) => {
+      if (id === null) return;
+      const t = this.tiles.get(id);
       if (!t) return;
-      live.add(t.id);
-      let s = this.sprites.get(t.id);
+      live.add(id);
+      let s = this.sprites.get(id);
       const [x, y] = this.slotPos(i);
       if (!s) {
         s = this.add.image(x, y - 12, tileKey(t.color, t.value, t.falseJoker)).setOrigin(0) as TileSprite;
-        s.tile = t;
+        s.tileId = id;
         s.setInteractive({ draggable: true, useHandCursor: true });
-        this.sprites.set(t.id, s);
-        if (isWild(t, r.okey)) {
-          const mark = this.add.image(0, 0, "okey-mark").setOrigin(0).setDepth(11);
-          s.setData("mark", mark);
-        }
+        this.sprites.set(id, s);
+        if (isWild(t, okey)) s.setData("mark", this.add.image(0, 0, "okey-mark").setOrigin(0).setDepth(11));
       }
       s.setDepth(10);
       this.tweens.add({ targets: s, x, y, duration: 120, ease: "Quad.out", onUpdate: () => this.moveMark(s!) });
@@ -323,142 +306,132 @@ export class GameScene extends Phaser.Scene {
   }
 
   private moveMark(s: TileSprite) {
-    const mark = s.getData("mark") as Phaser.GameObjects.Image | undefined;
-    mark?.setPosition(s.x + TILE_W - 5, s.y + 1);
+    (s.getData("mark") as Phaser.GameObjects.Image | undefined)?.setPosition(s.x + TILE_W - 5, s.y + 1);
   }
 
   private updateOpenButton() {
-    const r = this.round;
-    if (!r) return;
-    const myTurn = !this.busy && r.current === HUMAN && r.phase === "discard";
+    const v = this.v;
+    if (!v) return;
+    const can = this.myTurn("discard");
     const { melds, pairs } = this.rackGroups();
-    if (!r.opened[HUMAN]) {
-      const total = melds.reduce((s, m) => s + meldValue(m, r.okey), 0);
+    if (!v.opened[v.seat]) {
+      const total = melds.reduce((s, m) => s + meldValue(m, v.okey), 0);
       const canPairs = pairs.length >= OPEN_PAIRS;
       const label = canPairs && total < OPEN_THRESHOLD ? `OPEN ${pairs.length} PAIRS` : `OPEN ${total}`;
-      this.openBtn.setLabel(label, myTurn && (total >= OPEN_THRESHOLD || canPairs));
+      this.openBtn.setLabel(label, can && (total >= OPEN_THRESHOLD || canPairs));
     } else {
-      const n = r.openedWithPairs[HUMAN] ? pairs.length : melds.length;
-      this.openBtn.setLabel(`LAY ${n}`, myTurn && n > 0);
+      const n = v.openedWithPairs[v.seat] ? pairs.length : melds.length;
+      this.openBtn.setLabel(`LAY ${n}`, can && n > 0);
     }
   }
 
-  // ---------- table rendering ----------
+  // ---------- table ----------
 
-  private render(clearStatus = true) {
+  private render() {
     for (const o of this.dynamic) o.destroy();
     this.dynamic = [];
-    const r = this.round;
+    const v = this.v;
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.dynamic.push(o), o);
 
-    // Round header and score totals.
-    add(makeLabel(this, 70, 10, `ROUND ${this.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
+    add(makeLabel(this, 70, 10, `ROUND ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
+    add(makeLabel(this, 220, 10, `SCORE ${v.totals[v.seat]}`, PAL.gold).setOrigin(0, 0.5));
 
-    // Player badges.
     for (let p = 0; p < PLAYERS; p++) {
-      if (p === HUMAN) continue;
-      const [bx, by] = SEAT[p]!.badge;
-      const turn = r.current === p && r.phase !== "roundOver";
-      add(this.add.image(bx, by + 12, panelTexture(this, 42, 30, turn ? "#b0702a" : "#4a3a5a")));
-      add(makeLabel(this, bx, by + 5, NAMES[p]!, turn ? PAL.gold : PAL.ivory));
-      add(makeLabel(this, bx, by + 13, `${r.racks[p]!.length} TILES`, PAL.ivoryShade));
-      add(makeLabel(this, bx, by + 21, r.opened[p] ? "OPEN" : `PTS ${this.totals[p]}`, r.opened[p] ? PAL.gold : PAL.ivoryShade));
+      const d = this.rel(p);
+      if (d === 0) continue;
+      const [bx, by] = SEAT[d]!.badge;
+      const turn = v.current === p && v.phase !== "roundOver";
+      add(this.add.image(bx, by + 12, panelTexture(this, 48, 30, turn ? "#b0702a" : "#4a3a5a")));
+      add(makeLabel(this, bx, by + 5, v.names[p]!.slice(0, 10), turn ? PAL.gold : PAL.ivory));
+      const sub = !v.connected[p] ? "AWAY" : `${v.rackCounts[p]} TILES`;
+      add(makeLabel(this, bx, by + 13, sub, v.connected[p] ? PAL.ivoryShade : PAL.danger));
+      add(makeLabel(this, bx, by + 21, v.opened[p] ? "OPEN" : `PTS ${v.totals[p]}`, v.opened[p] ? PAL.gold : PAL.ivoryShade));
     }
-    add(makeLabel(this, 220, 10, `SCORE ${this.totals[HUMAN]}`, PAL.gold).setOrigin(0, 0.5));
 
-    // Discard piles: top tile of each.
     for (let p = 0; p < PLAYERS; p++) {
-      const [x, y] = SEAT[p]!.discard;
-      const pile = r.discards[p]!;
+      const [x, y] = SEAT[this.rel(p)]!.discard;
+      const pile = v.discards[p]!;
       const top = pile.at(-1);
       add(this.add.rectangle(x, y, TILE_W + 4, TILE_H + 4, 0x000000, 0.18));
       if (top) {
         const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)));
-        if (p === r.leftOf(HUMAN)) {
+        if (p === this.leftOf(v.seat)) {
           img.setInteractive({ useHandCursor: true });
-          img.on("pointerup", () => this.humanTakeDiscard());
+          img.on("pointerup", () => this.onTakeDiscard());
         }
       }
       if (pile.length > 1) add(makeLabel(this, x, y + 17, `${pile.length}`, PAL.ivoryShade));
     }
-    add(makeLabel(this, SEAT[HUMAN].discard[0], SEAT[HUMAN].discard[1] - 17, "DROP", PAL.feltHi));
+    add(makeLabel(this, SEAT[0].discard[0], SEAT[0].discard[1] - 17, "DROP", PAL.feltHi));
 
-    // Pile count and indicator.
-    add(makeLabel(this, 122, 367, `${r.pile.length}`, PAL.ivory));
-    add(this.add.image(166, 350, tileKey(r.indicator.color, r.indicator.value, false)));
+    add(makeLabel(this, 122, 367, `${v.pileCount}`, PAL.ivory));
+    add(this.add.image(166, 350, tileKey(v.indicator.color, v.indicator.value, false)));
     add(makeLabel(this, 166, 367, "OKEY +1", PAL.gold));
 
-    // Table melds, flowed left to right.
     this.meldBounds = [];
     let x = TABLE.x;
     let y = TABLE.y;
-    r.tableMelds.forEach((m) => {
+    const ownerColor = [0xf6ecd2, 0xd93a32, 0x2f6fd6, 0xe09a12];
+    v.tableMelds.forEach((m) => {
       const w = m.tiles.length * MINI_W;
       if (x + w > TABLE.x + TABLE.w) {
         x = TABLE.x;
         y += MINI_H + 4;
       }
       m.tiles.forEach((t, i) => add(this.add.image(x + i * MINI_W, y, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0)));
-      add(this.add.rectangle(x + w / 2, y + MINI_H + 1, w - 2, 1, [0xf6ecd2, 0xd93a32, 0x2f6fd6, 0xe09a12][m.owner]!, 0.8));
+      add(this.add.rectangle(x + w / 2, y + MINI_H + 1, w - 2, 1, ownerColor[this.rel(m.owner)]!, 0.8));
       this.meldBounds.push({ x, y, w, h: MINI_H });
       x += w + 6;
     });
 
-    // Status line.
-    if (clearStatus) {
-      let msg = "";
-      if (r.phase === "roundOver") msg = "ROUND OVER";
-      else if (r.current !== HUMAN) msg = `${NAMES[r.current]} IS PLAYING...`;
-      else if (r.phase === "draw") msg = "TAP THE PILE OR LEFT DISCARD";
-      else if (r.mustPlay) msg = "USE THE TAKEN TILE, OR TAP ITS PILE";
+    if (this.time.now > this.errorUntil) {
+      let msg: string;
+      if (v.phase === "roundOver") msg = "ROUND OVER";
+      else if (v.current !== v.seat) msg = `${v.names[v.current]} IS PLAYING...`;
+      else if (v.phase === "draw") msg = "TAP THE PILE OR LEFT DISCARD";
+      else if (v.mustPlayId !== null) msg = "USE THE TAKEN TILE, OR TAP ITS PILE";
       else msg = "DRAG A TILE TO DROP TO DISCARD";
-      this.say(msg, r.current === HUMAN ? PAL.gold : PAL.ivory);
+      this.say(msg, v.current === v.seat ? PAL.gold : PAL.ivory);
     }
     this.layoutRack();
     this.updateOpenButton();
   }
 
-  private say(msg: string, color: string = PAL.ivory) {
+  private say(msg: string, color: string = PAL.ivory, sticky = false) {
+    if (sticky) this.errorUntil = this.time.now + 1800;
     this.status.setTexture(labelTexture(this, msg, color));
   }
 
-  private flashDiscard(p: number) {
-    const [x, y] = SEAT[p]!.discard;
-    const ring = this.add.rectangle(x, y, TILE_W + 6, TILE_H + 6).setStrokeStyle(1, 0xf2c14e).setDepth(50);
-    this.tweens.add({ targets: ring, alpha: 0, duration: 500, onComplete: () => ring.destroy() });
+  private tickTimer() {
+    const d = this.v?.turnDeadline;
+    if (!d || this.v.phase === "roundOver") return this.timerLabel.setVisible(false);
+    const secs = Math.max(0, Math.ceil((d - Date.now()) / 1000));
+    const mine = this.v.current === this.v.seat;
+    this.timerLabel.setTexture(labelTexture(this, `${secs}S`, mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
   }
 
   // ---------- round over ----------
 
   private showRoundOver() {
-    this.busy = true;
-    const r = this.round;
-    const scores = r.scores();
-    scores.forEach((s, p) => (this.totals[p]! += s));
-    this.render();
-    const g: Phaser.GameObjects.GameObject[] = [];
-    g.push(this.add.rectangle(GAME_W / 2, 256, GAME_W, 512, 0x1b1424, 0.55).setDepth(200).setInteractive());
-    g.push(this.add.image(GAME_W / 2, 230, panelTexture(this, 200, 170)).setDepth(201));
-    const title = r.winner < 0 ? "PILE EMPTY" : r.winner === HUMAN ? "YOU WIN!" : `${NAMES[r.winner]} WINS`;
-    g.push(makeLabel(this, GAME_W / 2, 164, title, PAL.gold, 2).setDepth(202));
-    g.push(makeLabel(this, GAME_W / 2 - 50, 190, "PLAYER", PAL.ivoryShade).setDepth(202));
-    g.push(makeLabel(this, GAME_W / 2 + 20, 190, "ROUND", PAL.ivoryShade).setDepth(202));
-    g.push(makeLabel(this, GAME_W / 2 + 64, 190, "TOTAL", PAL.ivoryShade).setDepth(202));
+    const v = this.v;
+    const scores = v.roundScores!;
+    const g = this.overlay;
+    const D = 200;
+    g.push(this.add.rectangle(GAME_W / 2, 256, GAME_W, 512, 0x1b1424, 0.55).setDepth(D).setInteractive());
+    g.push(this.add.image(GAME_W / 2, 230, panelTexture(this, 200, 170)).setDepth(D + 1));
+    const title = v.winner < 0 ? "PILE EMPTY" : v.winner === v.seat ? "YOU WIN!" : `${v.names[v.winner]} WINS`;
+    g.push(makeLabel(this, GAME_W / 2, 164, title, PAL.gold, 2).setDepth(D + 2));
+    g.push(makeLabel(this, GAME_W / 2 - 50, 190, "PLAYER", PAL.ivoryShade).setDepth(D + 2));
+    g.push(makeLabel(this, GAME_W / 2 + 20, 190, "ROUND", PAL.ivoryShade).setDepth(D + 2));
+    g.push(makeLabel(this, GAME_W / 2 + 64, 190, "TOTAL", PAL.ivoryShade).setDepth(D + 2));
     for (let p = 0; p < PLAYERS; p++) {
       const y = 206 + p * 14;
-      const col = p === HUMAN ? PAL.gold : PAL.ivory;
-      g.push(makeLabel(this, GAME_W / 2 - 50, y, NAMES[p]!, col).setDepth(202));
-      g.push(makeLabel(this, GAME_W / 2 + 20, y, `${scores[p]}`, col).setDepth(202));
-      g.push(makeLabel(this, GAME_W / 2 + 64, y, `${this.totals[p]}`, col).setDepth(202));
+      const col = p === v.seat ? PAL.gold : PAL.ivory;
+      g.push(makeLabel(this, GAME_W / 2 - 50, y, v.names[p]!.slice(0, 10), col).setDepth(D + 2));
+      g.push(makeLabel(this, GAME_W / 2 + 20, y, `${scores[p]}`, col).setDepth(D + 2));
+      g.push(makeLabel(this, GAME_W / 2 + 64, y, `${v.totals[p]}`, col).setDepth(D + 2));
     }
-    g.push(makeLabel(this, GAME_W / 2, 268, "LOWEST TOTAL LEADS", PAL.ivoryShade).setDepth(202));
-    g.push(
-      makeButton(this, GAME_W / 2, 292, 120, "NEXT ROUND", () => {
-        for (const o of g) o.destroy();
-        this.roundNo++;
-        this.dealer = (this.dealer + 1) % PLAYERS;
-        this.startRound();
-      }).setDepth(202),
-    );
+    g.push(makeLabel(this, GAME_W / 2, 268, this.ctl.online ? "NEXT ROUND STARTS SOON" : "LOWEST TOTAL LEADS", PAL.ivoryShade).setDepth(D + 2));
+    g.push(makeButton(this, GAME_W / 2, 292, 120, "NEXT ROUND", () => this.ctl.nextRound()).setDepth(D + 2));
   }
 }
