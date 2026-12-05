@@ -4,9 +4,11 @@ import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
 import { Tile, faceOf, isWild } from "../core/tile";
 import { TableView } from "../core/view";
-import { Controller, LocalController } from "./controller";
+import { GIFTS } from "../core/economy";
+import { account } from "./account";
+import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tileKey } from "./textures";
+import { GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, labelTexture, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
 import { makeButton, makeLabel } from "./ui";
 
 const SLOTS = 15;
@@ -59,7 +61,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
-    this.add.image(0, 0, "table").setOrigin(0);
+    useTileSkin(this, account.profile.equipped.tile);
+    this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
     makeButton(this, 22, 10, 36, "MENU", () => {
       this.ctl.leave();
@@ -85,6 +88,7 @@ export class GameScene extends Phaser.Scene {
     this.ctl.onError = (msg) => this.say(msg.toUpperCase(), PAL.danger, true);
     if (this.ctl.view) this.update_(this.ctl.view);
     if (this.ctl instanceof LocalController) this.ctl.start();
+    if (this.ctl instanceof OnlineController) this.ctl.onGift = (from, to, gift) => this.playGift(from, to, gift);
 
     // Turn countdown for online games.
     this.time.addEvent({ delay: 250, loop: true, callback: () => this.tickTimer() });
@@ -105,7 +109,10 @@ export class GameScene extends Phaser.Scene {
       this.autoSort("melds");
     } else this.syncRack();
     this.render();
-    if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0) this.showRoundOver();
+    if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0) {
+      if (!this.ctl.online) account.reportSoloRound(v.winner === v.seat);
+      this.showRoundOver();
+    }
   }
 
   private rel(p: number) {
@@ -341,7 +348,11 @@ export class GameScene extends Phaser.Scene {
       if (d === 0) continue;
       const [bx, by] = SEAT[d]!.badge;
       const turn = v.current === p && v.phase !== "roundOver";
-      add(this.add.image(bx, by + 12, panelTexture(this, 48, 30, turn ? "#b0702a" : "#4a3a5a")));
+      const badge = add(this.add.image(bx, by + 12, panelTexture(this, 48, 30, turn ? "#b0702a" : "#4a3a5a")));
+      if (this.ctl.online) {
+        badge.setInteractive({ useHandCursor: true });
+        badge.on("pointerup", () => this.openGiftPicker(p));
+      }
       add(makeLabel(this, bx, by + 5, v.names[p]!.slice(0, 10), turn ? PAL.gold : PAL.ivory));
       const sub = !v.connected[p] ? "AWAY" : `${v.rackCounts[p]} TILES`;
       add(makeLabel(this, bx, by + 13, sub, v.connected[p] ? PAL.ivoryShade : PAL.danger));
@@ -408,6 +419,71 @@ export class GameScene extends Phaser.Scene {
     const secs = Math.max(0, Math.ceil((d - Date.now()) / 1000));
     const mine = this.v.current === this.v.seat;
     this.timerLabel.setTexture(labelTexture(this, `${secs}S`, mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
+  }
+
+  // ---------- gifts ----------
+
+  private picker: Phaser.GameObjects.GameObject[] = [];
+
+  private closeGiftPicker() {
+    for (const o of this.picker) o.destroy();
+    this.picker = [];
+  }
+
+  private openGiftPicker(to: number) {
+    this.closeGiftPicker();
+    const g = this.picker;
+    const D = 150;
+    const cx = GAME_W / 2;
+    const cy = 220;
+    g.push(this.add.rectangle(cx, 256, GAME_W, 512, 0x000000, 0.25).setDepth(D).setInteractive().on("pointerup", () => this.closeGiftPicker()));
+    g.push(this.add.image(cx, cy, panelTexture(this, 210, 96)).setDepth(D + 1).setInteractive());
+    g.push(makeLabel(this, cx, cy - 36, `SEND A GIFT TO ${this.v.names[to]}`, PAL.gold).setDepth(D + 2));
+    GIFTS.forEach((gift, i) => {
+      const x = cx - 75 + i * 50;
+      const afford = account.profile.coins >= gift.price;
+      const icon = this.add.image(x, cy - 8, `gift:${gift.id}`).setScale(2).setDepth(D + 2).setAlpha(afford ? 1 : 0.4);
+      g.push(icon);
+      g.push(makeLabel(this, x, cy + 12, gift.name, PAL.ivory).setDepth(D + 2));
+      g.push(this.add.image(x - 8, cy + 23, "coin").setDepth(D + 2));
+      g.push(makeLabel(this, x + 4, cy + 23, `${gift.price}`, afford ? PAL.gold : PAL.ivoryShade).setDepth(D + 2));
+      icon.setInteractive({ useHandCursor: true }).on("pointerup", () => {
+        if (!afford) return this.say("NOT ENOUGH COINS - VISIT THE SHOP", PAL.danger, true);
+        (this.ctl as OnlineController).gift(to, gift.id);
+        this.closeGiftPicker();
+      });
+    });
+    g.push(makeLabel(this, cx, cy + 40, `YOU HAVE ${account.profile.coins} COINS`, PAL.ivoryShade).setDepth(D + 2));
+  }
+
+  /** Where a seat sits on screen, for gift flights. */
+  private seatPoint(p: number): [number, number] {
+    const d = this.rel(p);
+    if (d === 0) return [GAME_W / 2, 372];
+    const [x, y] = SEAT[d]!.badge;
+    return [x, y + 12];
+  }
+
+  private playGift(from: number, to: number, giftId: string) {
+    const [x1, y1] = this.seatPoint(from);
+    const [x2, y2] = this.seatPoint(to);
+    const s = this.add.image(x1, y1, `gift:${giftId}`).setScale(2).setDepth(180);
+    const name = GIFTS.find((g) => g.id === giftId)?.name ?? "";
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: 900,
+      ease: "Sine.inOut",
+      onUpdate: (tw) => {
+        const k = tw.getValue() ?? 0;
+        s.setPosition(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k - Math.sin(k * Math.PI) * 60);
+      },
+      onComplete: () => {
+        this.tweens.add({ targets: s, scale: 4, alpha: 0, duration: 500, delay: 900, onComplete: () => s.destroy() });
+        const lbl = makeLabel(this, x2, y2 - 22, `${this.v.names[from]} SENT ${name}`, PAL.gold).setDepth(181);
+        this.tweens.add({ targets: lbl, y: y2 - 34, alpha: 0, duration: 1800, delay: 600, onComplete: () => lbl.destroy() });
+      },
+    });
   }
 
   // ---------- round over ----------

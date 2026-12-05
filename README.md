@@ -71,3 +71,34 @@ VITE_SERVER_URL=wss://your-server.example npm run build && npx cap sync android
 ```
 
 Health check: `GET /health`.
+
+## Coins, unlockables and gifts
+
+Everything is cosmetic and never affects who wins.
+
+- **Coins:** start with 100, earn some every round (more online than against
+  bots), a daily bonus of 50, or buy coin packs through Google Play.
+- **Unlockables:** tile skins and table felts. Some unlock by level or wins,
+  others cost coins. See `src/core/economy.ts` for the catalog and prices.
+- **Gifts:** in an online room, tap a player's badge to send tea, simit, a
+  rose or a trophy. Everyone at the table sees it fly over.
+
+Profiles live on the server, keyed by a device token, and are saved to
+`$DATA_DIR/profiles.json` (`/data` in the Docker image, so mount a volume).
+
+### Play Billing setup
+
+1. In Play Console, create one-time consumable products `coins_500`,
+   `coins_1200`, `coins_3000` and set their prices.
+2. Create a Google Cloud service account, grant it access to the app in
+   Play Console (View financial data), and give the server its JSON key:
+
+| Env var | Purpose |
+|---|---|
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Service account key (JSON string) used to verify purchases |
+| `ANDROID_PACKAGE` | App id, default `com.theaob.okey` |
+| `ALLOW_TEST_PURCHASES=1` | Dev only: accept fake `test-` tokens (what the web build sends) |
+| `DATA_DIR` | Where profiles are stored |
+
+The server verifies every purchase token with Google and credits each token
+only once. Without either verifier configured, purchases are refused.

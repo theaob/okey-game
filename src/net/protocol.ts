@@ -1,4 +1,5 @@
 import type { Action } from "../core/match";
+import type { Profile } from "../core/economy";
 import type { TableView } from "../core/view";
 
 export interface SeatSummary {
@@ -15,14 +16,24 @@ export type ClientMsg =
   | { t: "start" }
   | { t: "act"; action: Action }
   | { t: "next" }
-  | { t: "leave" };
+  | { t: "leave" }
+  | { t: "profile" }
+  | { t: "buy"; item: string }
+  | { t: "equip"; item: string }
+  | { t: "daily" }
+  | { t: "solo"; won: boolean }
+  | { t: "iap"; product: string; token: string }
+  | { t: "gift"; to: number; gift: string };
 
 export type ServerMsg =
   | { t: "welcome"; token: string }
   | { t: "room"; code: string; seats: (SeatSummary | null)[]; you: number; started: boolean }
   | { t: "state"; view: TableView }
   | { t: "error"; msg: string }
-  | { t: "left" };
+  | { t: "left" }
+  | { t: "profile"; profile: Profile }
+  | { t: "gift"; from: number; to: number; gift: string }
+  | { t: "iapDone"; token: string; ok: boolean };
 
 export const TURN_MS = 30_000;
 export const BOT_DELAY_MS = 800;
