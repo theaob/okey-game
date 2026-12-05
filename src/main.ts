@@ -4,19 +4,29 @@ import { GameScene } from "./game/GameScene";
 import { LobbyScene } from "./game/LobbyScene";
 import { MenuScene } from "./game/MenuScene";
 import { ShopScene } from "./game/ShopScene";
-import { GAME_H, GAME_W } from "./game/textures";
+import { GAME_W, fitGameHeight } from "./game/textures";
 
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: "game",
-  width: GAME_W,
-  height: GAME_H,
-  backgroundColor: "#1b4d37",
-  pixelArt: true,
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  input: { activePointers: 2 },
-  scene: [BootScene, MenuScene, LobbyScene, ShopScene, GameScene],
-});
+async function boot() {
+  // Let the WebView report safe-area insets and load the menu font before laying out.
+  await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const host = document.getElementById("game")!;
+  const height = fitGameHeight(host.clientWidth || innerWidth, host.clientHeight || innerHeight);
 
-// Handle for automated UI tests.
-(window as unknown as { __okey: Phaser.Game }).__okey = game;
+  const game = new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: "game",
+    width: GAME_W,
+    height,
+    backgroundColor: "#1b4d37",
+    pixelArt: true,
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+    input: { activePointers: 2 },
+    scene: [BootScene, MenuScene, LobbyScene, ShopScene, GameScene],
+  });
+
+  // Handle for automated UI tests.
+  (window as unknown as { __okey: Phaser.Game }).__okey = game;
+}
+
+void boot();
