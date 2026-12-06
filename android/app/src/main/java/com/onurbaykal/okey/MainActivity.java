@@ -1,4 +1,4 @@
-package com.theaob.okey;
+package com.onurbaykal.okey;
 
 import android.os.Build;
 import android.os.Bundle;
