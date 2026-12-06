@@ -168,6 +168,22 @@ describe("profiles, shop and gifts", () => {
     expect(a.last("profile")!.profile.coins).toBe(150);
   });
 
+  it("buys and equips a rack skin, and shows it to the whole table", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "buy", item: "rack.walnut" });
+    expect(a.last("error")!.msg).toBe("not enough coins");
+    lobby.store.get("aaaaaaaaaaaaaaaa").coins = 300;
+    a.send({ t: "buy", item: "rack.walnut" });
+    a.send({ t: "equip", item: "rack.walnut" });
+    expect(a.last("profile")!.profile).toMatchObject({ coins: 50, equipped: { rack: "rack.walnut" } });
+    a.send({ t: "create" });
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code: a.last("room")!.code });
+    a.send({ t: "start" });
+    expect(b.last("state")!.view.rackSkins).toEqual(["rack.walnut", "rack.classic", "rack.classic", "rack.classic"]);
+  });
+
   it("credits a verified purchase exactly once", async () => {
     const { testVerifier } = await import("./billing");
     const { ProfileStore } = await import("./profiles");

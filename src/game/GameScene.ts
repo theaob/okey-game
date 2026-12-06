@@ -11,7 +11,7 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 
 const SLOTS = 15;
@@ -132,7 +132,7 @@ export class GameScene extends Phaser.Scene {
     fitCamera(this);
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
+    this.add.image(RACK_X, RACK_Y, rackKey(this, account.profile.equipped.rack)).setOrigin(0);
     makeButton(this, 32, 18 + TOP, 58, "Menu", () => {
       this.ctl.leave();
       this.scene.start("menu");
@@ -463,7 +463,7 @@ export class GameScene extends Phaser.Scene {
       const rack = SEAT[this.rel(p)]!.rack;
       if (!rack) continue;
       const n = v.rackCounts[p]!;
-      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side)));
+      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side, v.rackSkins?.[p])).setScale(0.5));
       this.oppRacks.set(p, img);
       const before = this.lastCounts[p];
       if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
