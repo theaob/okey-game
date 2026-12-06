@@ -6,6 +6,7 @@ import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
 import { Tile, faceOf, isWild } from "../core/tile";
 import { TableView } from "../core/view";
+import { DEAL_MS } from "../net/protocol";
 import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
@@ -63,6 +64,9 @@ export class GameScene extends Phaser.Scene {
   private lastRound = 0;
   private errorUntil = -1;
   private indicatorImg!: Phaser.GameObjects.Image;
+  /** True while the opening deal plays; input waits and updates queue up. */
+  private dealing = false;
+  private pending: TableView | null = null;
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -88,6 +92,8 @@ export class GameScene extends Phaser.Scene {
     this.overlay = [];
     this.lastRound = 0;
     this.errorUntil = -1;
+    this.dealing = false;
+    this.pending = null;
   }
 
   create() {
@@ -118,6 +124,7 @@ export class GameScene extends Phaser.Scene {
     this.indicatorImg.on("pointerup", () => this.v?.canShowIndicator && this.ctl.act({ type: "showIndicator" }));
 
     this.input.on("dragstart", (_p: Phaser.Input.Pointer, obj: TileSprite) => obj.setDepth(100));
+    this.events.once("shutdown", () => (this.dealing = false));
     this.input.on("drag", (_p: Phaser.Input.Pointer, obj: TileSprite, x: number, y: number) => {
       obj.setPosition(x, y);
       this.moveMark(obj);
@@ -137,6 +144,10 @@ export class GameScene extends Phaser.Scene {
   // ---------- state updates ----------
 
   private update_(v: TableView) {
+    if (this.dealing) {
+      this.pending = v;
+      return;
+    }
     const newRound = v.roundNo !== this.lastRound;
     this.v = v;
     this.tiles = new Map(v.myRack.map((t) => [t.id, t]));
@@ -149,6 +160,7 @@ export class GameScene extends Phaser.Scene {
       this.autoSort("melds");
     } else this.syncRack();
     this.render();
+    if (newRound && freshDeal(v)) this.playDeal();
     if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0) {
       if (!this.ctl.online) account.reportSoloRound(v.winner === v.seat);
       this.showRoundOver();
@@ -161,7 +173,7 @@ export class GameScene extends Phaser.Scene {
 
   private myTurn(phase?: "draw" | "discard") {
     const v = this.v;
-    return !!v && v.current === v.seat && v.phase !== "roundOver" && (!phase || v.phase === phase);
+    return !!v && !this.dealing && v.current === v.seat && v.phase !== "roundOver" && (!phase || v.phase === phase);
   }
 
   private leftOf(p: number) {
@@ -337,6 +349,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private layoutRack() {
+    if (this.dealing) return;
     const okey = this.v.okey;
     const live = new Set<number>();
     this.slots.forEach((id, i) => {
@@ -467,7 +480,8 @@ export class GameScene extends Phaser.Scene {
 
     if (this.time.now >= this.errorUntil) {
       let msg: string;
-      if (v.phase === "roundOver") msg = "ROUND OVER";
+      if (this.dealing) msg = "DEALING...";
+      else if (v.phase === "roundOver") msg = "ROUND OVER";
       else if (v.current !== v.seat) msg = `${short(v.names[v.current]!)} IS PLAYING`;
       else if (v.phase === "draw") msg = "DRAW: TAP PILE OR TAKE";
       else if (v.mustPlayId !== null) msg = "PLAY TAKEN TILE OR TAP IT";
@@ -491,6 +505,100 @@ export class GameScene extends Phaser.Scene {
     const secs = Math.max(0, Math.ceil((d - Date.now()) / 1000));
     const mine = this.v.current === this.v.seat;
     this.timerLabel.setTexture(labelTexture(this, `${secs}S`, mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
+  }
+
+  // ---------- dealing ----------
+
+  /**
+   * A quick deal from the middle of the table: stacks of three go round the
+   * table from the dealer's right, then your tiles and the indicator flip up.
+   * Runs a bit under DEAL_MS, which bots and the server wait out.
+   */
+  private playDeal() {
+    const v = this.v;
+    this.dealing = true;
+    this.say("DEALING...", PAL.gold);
+    const FLY = 190;
+    const FLIP = 220;
+    // My tiles in rack order, each already sitting in its final slot.
+    const mine = this.slots
+      .map((id, i) => ({ s: id === null ? undefined : this.sprites.get(id), pos: this.slotPos(i) }))
+      .filter((x): x is { s: TileSprite; pos: [number, number] } => !!x.s);
+    const marks = mine.map((m) => m.s.getData("mark") as Phaser.GameObjects.Image | undefined);
+    for (const { s } of mine) {
+      this.tweens.killTweensOf(s);
+      s.disableInteractive();
+      s.setData("face", s.texture.key).setTexture("tile-back").setVisible(false).setPosition(PILE_X - TILE_W / 2, MID_Y - TILE_H / 2);
+    }
+    for (const m of marks) m?.setVisible(false);
+    const indicatorFace = this.indicatorImg.texture.key;
+    this.indicatorImg.setTexture("tile-back");
+
+    // Stacks of up to three, round the table, until every rack is full.
+    const left = [...v.rackCounts];
+    const order = Array.from({ length: PLAYERS }, (_, k) => (v.dealer + 1 + k) % PLAYERS);
+    const stacks: { p: number; n: number }[] = [];
+    while (left.some((n) => n > 0))
+      for (const p of order) {
+        const n = Math.min(3, left[p]!);
+        if (n > 0) stacks.push({ p, n });
+        left[p]! -= n;
+      }
+    const WAVE = 300;
+    const step = (DEAL_MS - FLY - FLIP - WAVE - 120) / stacks.length;
+    let next = 0;
+    stacks.forEach(({ p, n }, k) => {
+      const at = k * step;
+      for (let j = 0; j < n; j++) {
+        const delay = at + j * 22;
+        if (p === v.seat) {
+          const m = mine[next++];
+          if (!m) continue;
+          const [x, y] = m.pos;
+          this.tweens.add({
+            targets: m.s, x, y, delay, duration: FLY, ease: "Cubic.out",
+            onStart: () => m.s.setVisible(true).setDepth(20 + next),
+          });
+        } else {
+          const [bx, by] = SEAT[this.rel(p)]!.badge;
+          const t = this.add.image(PILE_X, MID_Y, "tile-back").setDepth(30).setVisible(false);
+          this.tweens.add({
+            targets: t, x: bx + (j - 1) * 4, y: by, scale: 0.55, angle: (j - 1) * 12, delay, duration: FLY, ease: "Cubic.out",
+            onStart: () => t.setVisible(true),
+            onComplete: () => t.destroy(),
+          });
+          // Fade out on arrival so the stack doesn't cover the name badge.
+          this.tweens.add({ targets: t, alpha: 0, delay: delay + FLY * 0.6, duration: FLY * 0.4 });
+        }
+      }
+    });
+
+    // Flip everything face up once the last stack lands.
+    const flipAt = stacks.length * step + FLY + 40;
+    const flip = (img: Phaser.GameObjects.Image, x0: number, face: string, delay: number, done?: () => void) => {
+      const half = img.originX === 0 ? TILE_W / 2 : 0;
+      this.tweens.add({
+        targets: img, scaleX: 0, x: x0 + half, delay, duration: FLIP / 2, ease: "Sine.in",
+        onComplete: () => {
+          img.setTexture(face);
+          this.tweens.add({ targets: img, scaleX: 1, x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
+        },
+      });
+    };
+    flip(this.indicatorImg, INDICATOR_X, indicatorFace, flipAt);
+    mine.forEach(({ s, pos }, i) =>
+      flip(s, pos[0], s.getData("face") as string, flipAt + (i * WAVE) / mine.length, () => marks[i]?.setVisible(true) && this.moveMark(s)),
+    );
+    this.time.delayedCall(flipAt + WAVE + FLIP + 20, () => this.endDeal());
+  }
+
+  private endDeal() {
+    if (!this.dealing) return;
+    this.dealing = false;
+    for (const s of this.sprites.values()) s.setScale(1).setInteractive().setDepth(10);
+    const v = this.pending ?? this.v;
+    this.pending = null;
+    this.update_(v);
   }
 
   // ---------- gifts ----------
@@ -614,4 +722,15 @@ export class GameScene extends Phaser.Scene {
     g.push(makeLabel(this, GAME_W / 2, 290 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
     g.push(makeButton(this, GAME_W / 2, 320 + dy, 160, next, () => this.ctl.nextRound()).setDepth(D + 2));
   }
+}
+
+/** Nothing has happened yet this round, so the deal is worth showing. */
+function freshDeal(v: TableView): boolean {
+  return (
+    v.phase !== "roundOver" &&
+    v.current === v.dealer &&
+    v.tableMelds.length === 0 &&
+    v.discards.every((d) => d.length === 0) &&
+    v.rackCounts[v.dealer] === v.rackCounts[(v.dealer + 1) % PLAYERS]! + 1
+  );
 }

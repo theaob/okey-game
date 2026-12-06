@@ -39,4 +39,8 @@ export const TURN_MS = 30_000;
 export const BOT_DELAY_MS = 800;
 export const DROPPED_DELAY_MS = 2_000;
 export const NEXT_ROUND_MS = 15_000;
+/** Every round opens with a dealing animation; nobody may act until it ends. */
+export const DEAL_MS = 2_000;
+/** Server-side slack for clients whose clocks or animations run a little early. */
+export const DEAL_GRACE_MS = 300;
 export const ROOM_CODE_LEN = 4;
