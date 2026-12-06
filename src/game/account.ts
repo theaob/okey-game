@@ -1,4 +1,4 @@
-import { Profile, equipItem, newProfile } from "../core/economy";
+import { Profile, equipItem, normalizeProfile } from "../core/economy";
 import type { ClientMsg, ServerMsg } from "../net/protocol";
 import { serverUrl, storedToken } from "./net";
 
@@ -86,7 +86,7 @@ class Account {
 
   /** Profile updates that arrive on a room connection. */
   applyProfile(p: Profile) {
-    this.profile = p;
+    this.profile = normalizeProfile(p);
     this.save();
     this.emit();
   }
@@ -110,7 +110,7 @@ class Account {
 
   private receive(m: ServerMsg) {
     if (m.t === "profile") {
-      this.profile = m.profile;
+      this.profile = normalizeProfile(m.profile);
       this.save();
       this.emit();
     } else if (m.t === "iapDone") {
@@ -138,9 +138,9 @@ class Account {
   private load(): Profile {
     try {
       const p = JSON.parse(localStorage.getItem("okey.profile") ?? "null") as Profile | null;
-      return p ? { ...newProfile(), ...p } : newProfile();
+      return normalizeProfile(p);
     } catch {
-      return newProfile();
+      return normalizeProfile(null);
     }
   }
 

@@ -8,7 +8,14 @@ export const MINI_W = 14;
 export const MINI_H = 19;
 /** Tile textures are drawn at TEXT_RES; show them at this scale. */
 export const tileScale = () => 1 / TEXT_RES;
-export const GAME_W = 288;
+/** Width of the portrait world every menu is laid out in. */
+export const PORTRAIT_W = 288;
+/** World width: 288 in portrait; wider when the play screen is in landscape (see fitWorld). */
+export let GAME_W = PORTRAIT_W;
+/** True while the world is laid out for a landscape screen (play screen only). */
+export let LANDSCAPE = false;
+/** Landscape design height; the width follows the screen's aspect ratio. */
+export const LAND_H = 320;
 /** Design height; the real height grows with taller phones (see fitGameHeight). */
 export const BASE_H = 512;
 export let GAME_H = BASE_H;
@@ -17,6 +24,8 @@ export let EXTRA_H = 0;
 /** Screen insets (notch, gesture bar) in game pixels. The felt is drawn under them; UI stays clear. */
 export let SAFE_TOP = 0;
 export let SAFE_BOTTOM = 0;
+export let SAFE_LEFT = 0;
+export let SAFE_RIGHT = 0;
 
 /**
  * The canvas is rendered at the phone's real pixel resolution: cameras zoom the 288-wide
@@ -24,38 +33,71 @@ export let SAFE_BOTTOM = 0;
  */
 export let ZOOM = 1;
 export let TEXT_RES = 1;
-export function setRenderScale(cssW: number): number {
-  ZOOM = Math.min(5, Math.max(1, (cssW * (window.devicePixelRatio || 1)) / GAME_W));
-  TEXT_RES = Math.ceil(ZOOM);
-  return ZOOM;
+/**
+ * Pick the texture resolution once at boot. It must not change later (tile and text
+ * textures are drawn at it), so it covers both orientations of this screen.
+ */
+export function initTextRes(cssW: number, cssH: number) {
+  const short = Math.min(cssW, cssH);
+  const long = Math.max(cssW, cssH);
+  fitWorld(true, long, short);
+  const land = ZOOM;
+  fitWorld(false, short, long);
+  TEXT_RES = Math.ceil(Math.max(land, ZOOM));
 }
 
 /** Safe-area insets in CSS px, as the WebView reports them. */
-function cssInsets(): { top: number; bottom: number } {
+function cssInsets(): { top: number; bottom: number; left: number; right: number } {
   const probe = document.createElement("div");
   probe.style.cssText =
     "position:fixed;visibility:hidden;pointer-events:none;" +
     "padding-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));" +
-    "padding-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));";
+    "padding-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));" +
+    "padding-left:max(env(safe-area-inset-left,0px),var(--safe-area-inset-left,0px));" +
+    "padding-right:max(env(safe-area-inset-right,0px),var(--safe-area-inset-right,0px));";
   document.body.appendChild(probe);
   const cs = getComputedStyle(probe);
-  const r = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 };
+  const r = {
+    top: parseFloat(cs.paddingTop) || 0,
+    bottom: parseFloat(cs.paddingBottom) || 0,
+    left: parseFloat(cs.paddingLeft) || 0,
+    right: parseFloat(cs.paddingRight) || 0,
+  };
   probe.remove();
   return r;
 }
 
 /**
- * Match the game's height to the screen's aspect ratio so the canvas covers the whole
- * phone, edge to edge, and measure the notch/gesture insets so UI can stay clear of them.
+ * Size the world for this screen and measure the notch/gesture insets so UI can stay
+ * clear of them. Portrait: 288 wide, height matched to the screen's aspect ratio so the
+ * canvas covers the phone edge to edge. Landscape (play screen only): LAND_H tall and as
+ * wide as the aspect ratio gives, at least 520. Also sets ZOOM, the camera zoom that
+ * fills the canvas, which is rendered at the screen's real resolution.
  */
-export function fitGameHeight(viewW: number, viewH: number): number {
-  const k = GAME_W / Math.max(1, viewW);
+export function fitWorld(landscape: boolean, viewW: number, viewH: number): { w: number; h: number } {
+  LANDSCAPE = landscape;
   const ins = cssInsets();
-  SAFE_TOP = Math.ceil(ins.top * k);
-  SAFE_BOTTOM = Math.ceil(ins.bottom * k);
-  GAME_H = Math.max(BASE_H + SAFE_TOP + SAFE_BOTTOM, Math.min(780, Math.round(viewH * k)));
-  EXTRA_H = GAME_H - BASE_H - SAFE_TOP - SAFE_BOTTOM;
-  return GAME_H;
+  if (landscape) {
+    GAME_W = Math.max(520, Math.round((LAND_H * viewW) / Math.max(1, viewH)));
+    const k = GAME_W / Math.max(1, viewW);
+    GAME_H = Math.max(LAND_H, Math.round(viewH * k));
+    SAFE_TOP = Math.ceil(ins.top * k);
+    SAFE_BOTTOM = Math.ceil(ins.bottom * k);
+    SAFE_LEFT = Math.ceil(ins.left * k);
+    SAFE_RIGHT = Math.ceil(ins.right * k);
+    EXTRA_H = GAME_H - LAND_H;
+  } else {
+    GAME_W = PORTRAIT_W;
+    const k = GAME_W / Math.max(1, viewW);
+    SAFE_TOP = Math.ceil(ins.top * k);
+    SAFE_BOTTOM = Math.ceil(ins.bottom * k);
+    SAFE_LEFT = SAFE_RIGHT = 0;
+    GAME_H = Math.max(BASE_H + SAFE_TOP + SAFE_BOTTOM, Math.min(780, Math.round(viewH * k)));
+    EXTRA_H = GAME_H - BASE_H - SAFE_TOP - SAFE_BOTTOM;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  ZOOM = Math.min(5, Math.max(1, Math.min(viewW / GAME_W, viewH / GAME_H) * dpr));
+  return { w: GAME_W, h: GAME_H };
 }
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -180,6 +222,128 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
   }
 }
 
+/** Rack (ıstaka) skins: wood colors plus optional grain, inlay, gloss and trim details. */
+export interface RackSkin {
+  hi: string;
+  base: string;
+  shade: string;
+  deep: string;
+  grain?: string;
+  /** Lighter fleck in the grain. */
+  fleck?: string;
+  /** Inlaid dots and diamonds along the borders and ledges. */
+  inlay?: string;
+  inlayShade?: string;
+  /** Diagonal lacquer shine. */
+  gloss?: string;
+  /** Metal trim round the edge and on the ledge lips. */
+  trim?: string;
+  trimShade?: string;
+}
+
+export const RACK_SKINS: Record<string, RackSkin> = {
+  "rack.classic": { hi: PAL.woodHi, base: PAL.wood, shade: PAL.woodShade, deep: PAL.woodDeep, grain: PAL.woodShade },
+  "rack.walnut": { hi: "#7e5238", base: "#5c3824", shade: "#43281a", deep: "#2a160e", grain: "#3d2317", fleck: "#6e4630" },
+  "rack.ivory": {
+    hi: "#9a4a3e", base: "#74342c", shade: "#56241f", deep: "#3a1612", grain: "#5e2a24",
+    inlay: PAL.ivoryHi, inlayShade: PAL.ivoryDeep,
+  },
+  "rack.midnight": {
+    hi: "#46558a", base: "#262f52", shade: "#1a213c", deep: "#0f1428", gloss: "#34406c",
+    trim: "#c9d2ea", trimShade: "#7d88a8",
+  },
+  "rack.gold": {
+    hi: "#5e3e2a", base: "#45291b", shade: "#311c12", deep: "#1e100a", grain: "#382015",
+    trim: PAL.gold, trimShade: PAL.goldShade,
+  },
+};
+
+export const rackSkin = (id: string | undefined): RackSkin => RACK_SKINS[id ?? ""] ?? RACK_SKINS["rack.classic"]!;
+
+/** Draws a rack board of any size; `ledges` are the y of each tile row's top. */
+export function drawRack(ctx: CanvasRenderingContext2D, k: RackSkin, w: number, h: number, ledges: number[], tileH = TILE_H) {
+  celBlock(ctx, 0, 0, w, h, k.hi, k.base, k.shade, k.deep, 5);
+  if (k.gloss) {
+    // Two slanted shines across the lacquer.
+    for (const x0 of [w * 0.18, w * 0.62])
+      for (let y = 2; y < h - 6; y++) rect(ctx, k.gloss, Math.round(x0 + (h - y) * 0.6), y, y % 2 ? 6 : 5, 1);
+  }
+  if (k.grain) {
+    for (let i = 0; i * 31 + 10 < w - 12; i++) {
+      const x = 10 + i * 31;
+      const y = 3 + (i % 3) * 9;
+      rect(ctx, k.grain, x, y, 12, 1);
+      if (k.fleck) {
+        rect(ctx, k.grain, x + 12, y + 1, 9, 1); // longer, wavier grain
+        rect(ctx, k.fleck, x + 4, y + 1, 5, 1);
+      }
+    }
+  }
+  for (const ry of ledges) {
+    const ly = ry + tileH + 1;
+    rect(ctx, k.shade, 4, ly, w - 8, 3);
+    rect(ctx, k.deep, 4, ly + 2, w - 8, 1);
+    if (k.trim) {
+      rect(ctx, k.trim, 4, ly, w - 8, 1);
+      rect(ctx, k.trimShade ?? k.trim, 4, ly + 1, w - 8, 1);
+    }
+  }
+  if (k.trim) {
+    // Inset trim line round the board, with corner brackets.
+    const t = k.trim;
+    rect(ctx, t, 2, 2, w - 4, 1);
+    rect(ctx, t, 2, 2, 1, h - 8);
+    rect(ctx, t, w - 3, 2, 1, h - 8);
+    rect(ctx, k.trimShade ?? t, 2, h - 6, w - 4, 1);
+    for (const [cx, cy] of [[1, 1], [w - 5, 1], [1, h - 8], [w - 5, h - 8]] as const) {
+      rect(ctx, t, cx, cy, 4, 2);
+      rect(ctx, t, cx + (cx < w / 2 ? 0 : 2), cy, 2, 4);
+    }
+  }
+  if (k.inlay) {
+    const dot = (x: number, y: number) => {
+      rect(ctx, k.inlayShade ?? k.inlay!, x, y + 1, 2, 1);
+      rect(ctx, k.inlay!, x, y, 2, 1);
+    };
+    const diamond = (cx: number, cy: number) => {
+      rect(ctx, k.inlayShade ?? k.inlay!, cx - 1, cy, 3, 2);
+      rect(ctx, k.inlay!, cx, cy - 1, 1, 1);
+      rect(ctx, k.inlay!, cx - 1, cy, 3, 1);
+      rect(ctx, k.inlay!, cx, cy + 1, 1, 1);
+    };
+    // Border string line and dots between the tile slots on the ledges.
+    rect(ctx, k.inlay, 3, 2, w - 6, 1);
+    rect(ctx, k.inlayShade ?? k.inlay, 3, h - 7, w - 6, 1);
+    for (const ry of ledges) for (let x = 13; x < w - 8; x += 18) dot(x, ry + tileH + 2);
+    diamond(Math.floor(w / 2), 4);
+    for (const x of [3, w - 4]) for (const ry of ledges) diamond(x, ry + Math.floor(tileH / 2));
+  }
+}
+
+/** Texture key for a full-size rack board (2 rows of 15 slots), drawing it on first use. */
+export function rackKey(scene: Phaser.Scene, id: string | undefined): string {
+  if (!RACK_SKINS[id ?? ""]) id = "rack.classic";
+  const key = `rack:${id}`;
+  if (scene.textures.exists(key)) return key;
+  const [cv, ctx] = canvas(RACK_W, RACK_H);
+  drawRack(ctx, rackSkin(id), RACK_W, RACK_H, [6, 33]);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
+/** A short single-row piece of a rack, for shop previews. */
+export function rackPreviewKey(scene: Phaser.Scene, id: string): string {
+  const key = `rack-preview:${id}`;
+  if (scene.textures.exists(key)) return key;
+  const [cv, ctx] = canvas(46, 34);
+  drawRack(ctx, rackSkin(id), 46, 34, [3]);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
+export const RACK_W = 284;
+export const RACK_H = 66;
+
 /** Felt colors per table: [hi, base, shade, deep]. */
 export const TABLES: Record<string, [string, string, string, string]> = {
   "table.green": [PAL.feltHi, PAL.felt, PAL.feltShade, PAL.feltDeep],
@@ -192,7 +356,7 @@ export const TABLES: Record<string, [string, string, string, string]> = {
 /** Texture key for a table felt, drawing it on first use. */
 export function tableKey(scene: Phaser.Scene, id: string): string {
   if (!TABLES[id]) id = "table.green";
-  const key = `felt:${id}`;
+  const key = `felt:${id}:${GAME_W}x${GAME_H}`;
   if (scene.textures.exists(key)) return key;
   const [hi, base, shade, deep] = TABLES[id]!;
   const [cv, ctx] = canvas(GAME_W, GAME_H);
@@ -207,6 +371,56 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
       if (col !== deep) rect(ctx, col, x, y, 1, 1);
     }
   for (let i = 0; i < 400; i++) rect(ctx, "rgba(255,255,255,0.06)", (i * 97) % GAME_W, (i * 61 + (i % 7) * 13) % (GAME_H - 150), 1, 1);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
+/** Size of an opponent rack laid out across the screen (top seat), in world units; side seats swap w and h. */
+export const oppRackSize = () => ({ w: 78, h: 24 });
+
+/**
+ * An opponent's ıstaka seen from across the table: only the back of the board,
+ * in their equipped skin, so neither shelves nor tiles are visible. Drawn at
+ * twice its size for detail: show it with setScale(0.5). side "top" has the
+ * front at the bottom; "left" and "right" are turned so the front faces the
+ * middle of the table.
+ */
+export function oppRackKey(scene: Phaser.Scene, side: "top" | "left" | "right", skinId: string | undefined): string {
+  if (!RACK_SKINS[skinId ?? ""]) skinId = "rack.classic";
+  const key = `opp-rack:${skinId}:${side}`;
+  if (scene.textures.exists(key)) return key;
+  const w = oppRackSize().w * 2;
+  const h = oppRackSize().h * 2;
+  const [flat, fctx] = canvas(w, h);
+  // The back of the board: the skin's wood, grain, trim and inlay, but no shelves.
+  drawRack(fctx, rackSkin(skinId), w, h, []);
+  if (side === "top") {
+    scene.textures.addCanvas(key, flat);
+    return key;
+  }
+  // Quarter turns are pixel exact: left turns counter-clockwise, right clockwise.
+  const [cv, ctx] = canvas(h, w);
+  if (side === "left") ctx.setTransform(0, -1, 1, 0, 0, w);
+  else ctx.setTransform(0, 1, -1, 0, h, 0);
+  ctx.drawImage(flat, 0, 0);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
+/** A stack of n face-down tiles (1-5) on the table, seen from above at a slight angle. */
+export function stackKey(scene: Phaser.Scene, n: number): string {
+  const key = `stack-${n}`;
+  if (scene.textures.exists(key)) return key;
+  const w = 10;
+  const h = 12 + (n - 1) * 2;
+  const [cv, ctx] = canvas(w, h);
+  // Lower tiles show as edges under the top one.
+  rect(ctx, PAL.ink, 0, 0, w, h);
+  for (let i = 0; i < n - 1; i++) rect(ctx, PAL.ivory, 1, 12 + i * 2, w - 2, 1);
+  rect(ctx, PAL.backTeal, 1, 1, w - 2, 10);
+  rect(ctx, PAL.backTealHi, 1, 1, w - 2, 1);
+  rect(ctx, PAL.backTealShade, 1, 10, w - 2, 1);
+  for (let yy = 3; yy < 10; yy += 3) for (let xx = 3; xx < 8; xx += 3) rect(ctx, PAL.backTealHi, xx, yy, 1, 1);
   scene.textures.addCanvas(key, cv);
   return key;
 }
@@ -229,21 +443,6 @@ export function buildTextures(scene: Phaser.Scene) {
     const [cv, ctx] = canvas(5, 5);
     star(ctx, 2, 1, PAL.gold, PAL.ink);
     tex.addCanvas("okey-mark", cv);
-  }
-
-  // Rack board: 2 rows of 15 slots.
-  {
-    const w = 284;
-    const h = 66;
-    const [cv, ctx] = canvas(w, h);
-    celBlock(ctx, 0, 0, w, h, PAL.woodHi, PAL.wood, PAL.woodShade, PAL.woodDeep, 5);
-    for (const ry of [6, 33]) {
-      rect(ctx, PAL.woodShade, 4, ry + TILE_H + 1, w - 8, 3);
-      rect(ctx, PAL.woodDeep, 4, ry + TILE_H + 3, w - 8, 1);
-    }
-    // Wood grain lines.
-    for (let i = 0; i < 9; i++) rect(ctx, PAL.woodShade, 10 + i * 31, 3 + (i % 3) * 9, 12, 1);
-    tex.addCanvas("rack", cv);
   }
 
   // Coin icon.

@@ -1,4 +1,4 @@
-import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS } from "../src/core/economy";
+import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, rackSkinOf } from "../src/core/economy";
 import { GAME_MODES, GameMode, Match } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
@@ -206,6 +206,8 @@ export class Room {
       names: this.seats.map((s) => s?.name ?? ""),
       bots: this.seats.map((s) => !!s?.bot),
       connected: this.seats.map((s) => !!s && (s.bot || !!s.conn)),
+      // A dropped player keeps their own rack while a bot plays for them.
+      rackSkins: this.seats.map((s) => (s && !s.token.startsWith("bot-") ? rackSkinOf(this.store.get(s.token)) : "rack.classic")),
     };
     this.seats.forEach((s, i) => {
       if (!s?.conn) return;
