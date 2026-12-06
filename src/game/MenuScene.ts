@@ -4,6 +4,7 @@ import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
 import { type HtmlText, htmlText } from "./html";
+import { saveSettings, settings } from "./settings";
 import { centerOnTallScreens, makeButton, topY } from "./ui";
 
 export class MenuScene extends Phaser.Scene {
@@ -32,6 +33,8 @@ export class MenuScene extends Phaser.Scene {
     this.button(GAME_W / 2, 344, 220, "Play online", () => this.scene.start("lobby"));
     this.button(GAME_W / 2 - 56, 400, 106, "Shop", () => this.scene.start("shop"));
     this.button(GAME_W / 2 + 56, 400, 106, "Daily +50", () => account.daily());
+    this.toggle(GAME_W / 2 - 56, 456, "Sound", "sound");
+    this.toggle(GAME_W / 2 + 56, 456, "Retro screen", "crt");
     htmlText(this, GAME_W / 2, 496, `v${__APP_VERSION__}`, { size: 8, color: PAL.hint, weight: 700, shadow: false });
 
     this.drawHeader();
@@ -70,6 +73,20 @@ export class MenuScene extends Phaser.Scene {
     img.on("pointerout", () => t.setY(y - 2));
     img.on("pointerup", () => t.setY(y - 2));
     return img;
+  }
+
+  /** A small on/off switch for a device setting; restarts the menu so the change shows. */
+  private toggle(x: number, y: number, label: string, key: "sound" | "crt") {
+    const on = settings[key];
+    const img = makeButton(this, x, y, 106, "", () => {
+      saveSettings({ [key]: !on });
+      this.scene.restart();
+    }, true);
+    if (!on) img.setTint(0x8a8094);
+    const t = htmlText(this, x, y - 2, `${label}: ${on ? "on" : "off"}`, { size: 10, color: on ? PAL.white : PAL.btnOffText, weight: 800 });
+    img.on("pointerdown", () => t.setY(y - 1));
+    img.on("pointerout", () => t.setY(y - 2));
+    img.on("pointerup", () => t.setY(y - 2));
   }
 
   private say(s: string, color: string) {
