@@ -3,10 +3,10 @@ import { COSMETICS, CosmeticItem, isEarned, levelFor, owns } from "../core/econo
 import { account } from "./account";
 import { PAL, hex } from "./palette";
 import { CoinOffer, buyCoinPack, coinOffers } from "./store";
-import { GAME_W, TABLES, ensureTileSkin, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { GAME_W, TABLES, ensureTileSkin, panelTexture, rackPreviewKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { centerOnTallScreens, makeButton, makeLabel, topY, fitCamera } from "./ui";
 
-type Tab = "tile" | "table" | "coins";
+type Tab = "tile" | "table" | "rack" | "coins";
 
 export class ShopScene extends Phaser.Scene {
   private tab: Tab = "tile";
@@ -27,8 +27,8 @@ export class ShopScene extends Phaser.Scene {
     makeButton(this, 32, topY(18), 58, "Back", () => this.scene.start("menu"));
     makeLabel(this, GAME_W / 2, 50, "Shop", PAL.gold, 3);
     this.add.image(GAME_W - 70, topY(18), "coin").setScale(2);
-    const tabs: [Tab, string, number][] = [["tile", "Tiles", 50], ["table", "Tables", 144], ["coins", "Coins", 238]];
-    for (const [t, label, x] of tabs) makeButton(this, x, 84, 88, label, () => this.show(t));
+    const tabs: [Tab, string][] = [["tile", "Tiles"], ["table", "Tables"], ["rack", "Racks"], ["coins", "Coins"]];
+    tabs.forEach(([t, label], i) => makeButton(this, 39 + i * 70, 84, 62, label, () => this.show(t)));
     const off1 = account.onChange(() => this.show(this.tab));
     const off2 = account.onError((m) => this.say(m, PAL.danger));
     this.events.once("shutdown", () => {
@@ -66,6 +66,11 @@ export class ShopScene extends Phaser.Scene {
       const skin = ensureTileSkin(this, item.id);
       this.keep(this.add.image(30, y, tileKey(0, 7, false, false, skin)).setScale(tileScale()));
       this.keep(this.add.image(48, y, tileKey(2, 12, false, false, skin)).setScale(tileScale()));
+    } else if (item.kind === "rack") {
+      this.keep(this.add.image(39, y, rackPreviewKey(this, item.id)));
+      const skin = ensureTileSkin(this, p.equipped.tile);
+      this.keep(this.add.image(20, y - 14, tileKey(1, 10, false, false, skin)).setOrigin(0).setScale(tileScale()));
+      this.keep(this.add.image(38, y - 14, tileKey(3, 11, false, false, skin)).setOrigin(0).setScale(tileScale()));
     } else {
       const [hi, base, shade] = TABLES[item.id]!;
       this.keep(this.add.rectangle(39, y, 34, 30, hex(shade)).setStrokeStyle(1, 0x1b1424));

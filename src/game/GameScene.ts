@@ -11,7 +11,7 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 
 const SLOTS = 15;
@@ -22,23 +22,46 @@ let RACK_Y = 382;
 const SLOT_X0 = RACK_X + 6;
 const SLOT_DX = 18;
 let ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-let TABLE = { x: 8, y: 90, w: 272, h: 170 };
+let TABLE = { x: 42, y: 132, w: 204, h: 108 };
 
-/** Screen positions by seat relative to you (0 = you, then counter-clockwise). */
+/**
+ * Screen positions by seat relative to you (0 = you, then counter-clockwise).
+ * The middle of the table is compact: pile and indicator in the centre, each
+ * player's discard at the corner on their right (yours bottom right, the one you
+ * take from bottom left).
+ */
 /** Badge centers; badges are BADGE_W x BADGE_H. */
 const seats = (top: number, dy: number) =>
   [
-    { badge: [144, 372 + dy], discard: [264, 346 + dy] },
-    { badge: [250, 296 + dy], discard: [204, 296 + dy] },
-    { badge: [144, 60 + top], discard: [84, 60 + top] },
-    { badge: [38, 296 + dy], discard: [24, 346 + dy] },
+    { badge: [144, 372 + dy], discard: [204, 340 + dy], rack: null },
+    { badge: [254, 300 + dy], discard: [204, 260 + dy], rack: { x: 275, y: 197 + dy, side: "right" } },
+    { badge: [144, 60 + top], discard: [84, 260 + dy], rack: { x: 144, y: 97 + top, side: "top" } },
+    { badge: [34, 300 + dy], discard: [84, 340 + dy], rack: { x: 13, y: 197 + dy, side: "left" } },
   ] as const;
 let SEAT = seats(0, 0);
-const BADGE_W = 76;
+const BADGE_W = 66;
 const BADGE_H = 44;
-const PILE_X = 116;
-const INDICATOR_X = 158;
-let MID_Y = 296;
+const PILE_X = 124;
+const INDICATOR_X = 164;
+let MID_Y = 300;
+/** Pile, indicator and discards are drawn larger than rack tiles. */
+const BIG = 1.5;
+const bigScale = () => BIG * tileScale();
+
+/** All 106 tiles but the indicator start in 21 stacks of 5, laid out round the table. */
+const STACK_TILES = 105;
+const STACKS = 21;
+/** Stacks per seat, from the dealer round the table. */
+const STACKS_PER_SEAT = [6, 5, 5, 5];
+
+/** Where stack k of a seat's stacks sits, by seat relative to you: in front of their rack. */
+function stackPos(d: number, k: number, count: number): [number, number] {
+  const off = k - (count - 1) / 2;
+  if (d === 0) return [144 + off * 12, 368 + DY];
+  if (d === 2) return [144 - off * 12, 121 + TOP];
+  if (d === 3) return [34, 197 + DY - off * 21];
+  return [254, 197 + DY + off * 21];
+}
 let DY = 0;
 /** Top-anchored positions sit below the notch. */
 let TOP = 0;
@@ -66,6 +89,14 @@ export class GameScene extends Phaser.Scene {
   /** True while the opening deal plays; input waits and updates queue up. */
   private dealing = false;
   private pending: TableView | null = null;
+  /** Opponents' face-down racks by seat, redrawn on every render. */
+  private oppRacks = new Map<number, Phaser.GameObjects.Image>();
+  /** Opponent tile counts from the last render, to bump a rack when it changes. */
+  private lastCounts: number[] = [];
+  /** Stack images by index (0 = dealt first), redrawn on every render. */
+  private stackImgs: Phaser.GameObjects.Image[] = [];
+  /** Tiles taken from the stacks so far while dealing. */
+  private dealTaken = 0;
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -80,9 +111,9 @@ export class GameScene extends Phaser.Scene {
     DY = SAFE_TOP + EXTRA_H;
     RACK_Y = 382 + DY;
     ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-    MID_Y = 296 + DY;
+    MID_Y = 300 + DY;
     SEAT = seats(TOP, DY);
-    TABLE = { x: 8, y: 90 + TOP, w: 272, h: 170 + EXTRA_H };
+    TABLE = { x: 42, y: 132 + TOP, w: 204, h: 108 + EXTRA_H };
     this.ctl = data.controller ?? new LocalController(data.mode);
     this.slots = Array(SLOTS * ROWS).fill(null);
     this.sprites.clear();
@@ -93,13 +124,15 @@ export class GameScene extends Phaser.Scene {
     this.errorUntil = -1;
     this.dealing = false;
     this.pending = null;
+    this.oppRacks.clear();
+    this.lastCounts = [];
   }
 
   create() {
     fitCamera(this);
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
+    this.add.image(RACK_X, RACK_Y, rackKey(this, account.profile.equipped.rack)).setOrigin(0);
     makeButton(this, 32, 18 + TOP, 58, "Menu", () => {
       this.ctl.leave();
       this.scene.start("menu");
@@ -110,14 +143,17 @@ export class GameScene extends Phaser.Scene {
     this.status = this.add.image(GAME_W / 2, 498 + DY, labelTexture(this, " ")).setScale(1 / TEXT_RES);
     this.timerLabel = this.add.image(GAME_W / 2, 346 + DY, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
 
+    // A darker mat ties the pile, indicator and discards together in the middle.
+    this.add.graphics().fillStyle(0x0d2a1e, 0.22).fillRoundedRect(62, MID_Y - 66, 164, 132, 12);
+
     const TR = TEXT_RES; // tile textures are hi-res: hit areas are in texture pixels
-    const pile = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setInteractive({
+    const pile = this.add.image(PILE_X, MID_Y, "tile-back").setScale(bigScale()).setInteractive({
       hitArea: new Phaser.Geom.Rectangle(-8 * TR, -8 * TR, (TILE_W + 16) * TR, (TILE_H + 16) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });
     pile.on("pointerup", () => this.myTurn("draw") && this.ctl.act({ type: "drawPile" }));
-    this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setScale(tileScale()).setInteractive({
+    this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setScale(bigScale()).setInteractive({
       hitArea: new Phaser.Geom.Rectangle(-6 * TR, -6 * TR, (TILE_W + 12) * TR, (TILE_H + 12) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
@@ -215,14 +251,14 @@ export class GameScene extends Phaser.Scene {
     obj.setDepth(10);
 
     const [dx, dy] = SEAT[0].discard;
-    if (Math.abs(cx - dx) < 18 && Math.abs(cy - dy) < 20) {
+    if (Math.abs(cx - dx) < 22 && Math.abs(cy - dy) < 26) {
       if (this.myTurn("discard")) return this.ctl.act({ type: "discard", id });
       this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
       return this.layoutRack();
     }
 
     // Classic: drop a tile on the pile to go out with it.
-    if (this.classic && Math.abs(cx - PILE_X) < 18 && Math.abs(cy - MID_Y) < 20) {
+    if (this.classic && Math.abs(cx - PILE_X) < 20 && Math.abs(cy - MID_Y) < 26) {
       if (this.myTurn("discard")) return this.ctl.act({ type: "finish", id });
       this.say("Wait for your turn", PAL.danger, true);
       return this.layoutRack();
@@ -415,6 +451,25 @@ export class GameScene extends Phaser.Scene {
     add(makeLabel(this, 70, 18 + TOP, `Round ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
     add(makeLabel(this, 282, 18 + TOP, `${this.classic ? "Points" : "Score"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
 
+    this.stackImgs = [];
+    for (let i = 0; i < STACKS; i++) {
+      const [x, y] = this.stackPoint(i);
+      this.stackImgs.push(add(this.add.image(x, y, "__DEFAULT").setVisible(false)));
+    }
+    this.refreshStacks(Math.max(0, STACK_TILES - v.pileCount));
+
+    this.oppRacks.clear();
+    for (let p = 0; p < PLAYERS; p++) {
+      const rack = SEAT[this.rel(p)]!.rack;
+      if (!rack) continue;
+      const n = v.rackCounts[p]!;
+      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side, v.rackSkins?.[p])).setScale(0.5));
+      this.oppRacks.set(p, img);
+      const before = this.lastCounts[p];
+      if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
+    }
+    this.lastCounts = [...v.rackCounts];
+
     for (let p = 0; p < PLAYERS; p++) {
       const d = this.rel(p);
       if (d === 0) continue;
@@ -436,9 +491,9 @@ export class GameScene extends Phaser.Scene {
       const [x, y] = SEAT[this.rel(p)]!.discard;
       const pile = v.discards[p]!;
       const top = pile.at(-1);
-      add(this.add.rectangle(x, y, TILE_W + 4, TILE_H + 4, 0x000000, 0.18));
+      add(this.add.rectangle(x, y, TILE_W * BIG + 4, TILE_H * BIG + 4, 0x000000, 0.18));
       if (top) {
-        const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)).setScale(tileScale()));
+        const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)).setScale(bigScale()));
         if (p === this.leftOf(v.seat)) {
           img.setInteractive({
             hitArea: new Phaser.Geom.Rectangle(-8, -8, TILE_W + 16, TILE_H + 16),
@@ -448,20 +503,20 @@ export class GameScene extends Phaser.Scene {
           img.on("pointerup", () => this.onTakeDiscard());
         }
       }
-      if (pile.length > 1) add(makeLabel(this, x, y + 19, `${pile.length}`, PAL.hint, 1));
+      if (pile.length > 1) add(makeLabel(this, x, y + 24, `${pile.length}`, PAL.hint, 1));
     }
-    add(makeLabel(this, SEAT[0].discard[0], SEAT[0].discard[1] - 20, "Drop", PAL.hint, 1));
-    add(makeLabel(this, SEAT[3].discard[0], SEAT[3].discard[1] - 20, "Take", PAL.hint, 1));
+    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], "Drop", PAL.hint, 1).setOrigin(0, 0.5));
+    add(makeLabel(this, SEAT[3].discard[0] - 24, SEAT[3].discard[1], "Take", PAL.hint, 1).setOrigin(1, 0.5));
 
-    add(makeLabel(this, PILE_X, MID_Y + 19, `${v.pileCount}`, PAL.white, 1));
+    add(makeLabel(this, PILE_X, MID_Y + 24, `${v.pileCount}`, PAL.white, 1));
     this.indicatorImg.setTexture(tileKey(v.indicator.color, v.indicator.value, false));
     if (v.canShowIndicator) {
-      const glow = add(this.add.rectangle(INDICATOR_X, MID_Y, TILE_W + 6, TILE_H + 6).setStrokeStyle(2, 0xf4c542));
+      const glow = add(this.add.rectangle(INDICATOR_X, MID_Y, TILE_W * BIG + 6, TILE_H * BIG + 6).setStrokeStyle(2, 0xf4c542));
       this.tweens.add({ targets: glow, alpha: 0.2, duration: 450, yoyo: true, repeat: -1 });
       glow.once("destroy", () => this.tweens.killTweensOf(glow));
-      add(makeLabel(this, INDICATOR_X, MID_Y + 19, "Tap: show", PAL.gold, 1));
-    } else add(makeLabel(this, INDICATOR_X, MID_Y + 19, "Okey +1", PAL.gold, 1));
-    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 19, "Finish", PAL.hint, 1));
+      add(makeLabel(this, INDICATOR_X, MID_Y + 24, "Tap: show", PAL.gold, 1));
+    } else add(makeLabel(this, INDICATOR_X, MID_Y + 24, "Okey +1", PAL.gold, 1));
+    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 24, "Finish", PAL.hint, 1));
 
     this.meldBounds = [];
     let x = TABLE.x;
@@ -492,6 +547,32 @@ export class GameScene extends Phaser.Scene {
     }
     this.layoutRack();
     this.updateOpenButton();
+  }
+
+  /** Which seat stack i belongs to, and where it sits. */
+  private stackPoint(i: number): [number, number] {
+    let k = i;
+    let n = 0;
+    while (k >= STACKS_PER_SEAT[n]!) k -= STACKS_PER_SEAT[n++]!;
+    const seat = (this.v.dealer + n) % PLAYERS;
+    return stackPos(this.rel(seat), k, STACKS_PER_SEAT[n]!);
+  }
+
+  /** Show the stacks with `taken` tiles already gone, taken from stack 0 onwards. */
+  private refreshStacks(taken: number) {
+    this.stackImgs.forEach((img, i) => {
+      if (!img.active) return;
+      const n = Phaser.Math.Clamp(5 * (i + 1) - taken, 0, 5);
+      if (n > 0) img.setTexture(stackKey(this, n)).setVisible(true);
+      else img.setVisible(false);
+    });
+  }
+
+  /** A small nudge on an opponent's rack when they draw (towards them) or play (towards the table). */
+  private bumpRack(img: Phaser.GameObjects.Image, side: "top" | "left" | "right", grew: boolean) {
+    const out = grew ? -1 : 1; // +1 = towards the middle of the table
+    const [dx, dy] = side === "top" ? [0, 2 * out] : side === "left" ? [2 * out, 0] : [-2 * out, 0];
+    this.tweens.add({ targets: img, x: img.x + dx, y: img.y + dy, duration: 70, yoyo: true, ease: "Sine.out" });
   }
 
   private say(msg: string, color: string = PAL.ivory, sticky = false) {
@@ -548,27 +629,39 @@ export class GameScene extends Phaser.Scene {
     const WAVE = 300;
     const step = (DEAL_MS - FLY - FLIP - WAVE - 120) / stacks.length;
     let next = 0;
+    // Every tile comes off the table stacks in order, starting with the dealer's.
+    this.dealTaken = 0;
+    this.refreshStacks(0);
+    let g = 0;
     stacks.forEach(({ p, n }, k) => {
       const at = k * step;
       for (let j = 0; j < n; j++) {
         const delay = at + j * 22;
+        const [sx, sy] = this.stackPoint(Math.min(STACKS - 1, Math.floor(g / 5)));
+        const taken = ++g;
+        this.time.delayedCall(delay, () => {
+          this.dealTaken = Math.max(this.dealTaken, taken);
+          this.refreshStacks(this.dealTaken);
+        });
         if (p === v.seat) {
           const m = mine[next++];
           if (!m) continue;
           const [x, y] = m.pos;
+          m.s.setPosition(sx - TILE_W / 2, sy - TILE_H / 2);
           this.tweens.add({
             targets: m.s, x, y, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => m.s.setVisible(true).setDepth(20 + next),
           });
         } else {
-          const [bx, by] = SEAT[this.rel(p)]!.badge;
-          const t = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setDepth(30).setVisible(false);
+          const rack = SEAT[this.rel(p)]!.rack!;
+          const t = this.add.image(sx, sy, "tile-back").setScale(0.6 * tileScale()).setDepth(30).setVisible(false);
+          const turn = rack.side === "top" ? 0 : 90;
           this.tweens.add({
-            targets: t, x: bx + (j - 1) * 4, y: by, scale: 0.55 * tileScale(), angle: (j - 1) * 12, delay, duration: FLY, ease: "Cubic.out",
+            targets: t, x: rack.x, y: rack.y, scale: 0.45 * tileScale(), angle: turn + (j - 1) * 10, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => t.setVisible(true),
             onComplete: () => t.destroy(),
           });
-          // Fade out on arrival so the stack doesn't cover the name badge.
+          // Fade out as it lands, so it melts into the rack.
           this.tweens.add({ targets: t, alpha: 0, delay: delay + FLY * 0.6, duration: FLY * 0.4 });
         }
       }
@@ -578,11 +671,12 @@ export class GameScene extends Phaser.Scene {
     const flipAt = stacks.length * step + FLY + 40;
     const flip = (img: Phaser.GameObjects.Image, x0: number, face: string, delay: number, done?: () => void) => {
       const half = img.originX === 0 ? TILE_W / 2 : 0;
+      const sx = img.scaleX;
       this.tweens.add({
         targets: img, scaleX: 0, x: x0 + half, delay, duration: FLIP / 2, ease: "Sine.in",
         onComplete: () => {
           img.setTexture(face);
-          this.tweens.add({ targets: img, scaleX: tileScale(), x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
+          this.tweens.add({ targets: img, scaleX: sx, x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
         },
       });
     };

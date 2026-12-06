@@ -1,6 +1,6 @@
 /** Cosmetics, gifts, coin packs and progression rules. Everything is cosmetic. */
 
-export type ItemKind = "tile" | "table";
+export type ItemKind = "tile" | "table" | "rack";
 
 export interface Unlock {
   level?: number;
@@ -26,7 +26,14 @@ export const COSMETICS: CosmeticItem[] = [
   { id: "table.crimson", kind: "table", name: "Crimson", unlock: { wins: 10 } },
   { id: "table.violet", kind: "table", name: "Violet", unlock: { coins: 400 } },
   { id: "table.walnut", kind: "table", name: "Walnut", unlock: { coins: 1000 } },
+  { id: "rack.classic", kind: "rack", name: "Classic wood", unlock: {} },
+  { id: "rack.walnut", kind: "rack", name: "Dark walnut", unlock: { coins: 250 } },
+  { id: "rack.ivory", kind: "rack", name: "Ivory inlay", unlock: { coins: 600 } },
+  { id: "rack.midnight", kind: "rack", name: "Midnight lacquer", unlock: { coins: 900 } },
+  { id: "rack.gold", kind: "rack", name: "Gold trim", unlock: { coins: 1500 } },
 ];
+
+export const DEFAULT_EQUIPPED = { tile: "tile.classic", table: "table.green", rack: "rack.classic" } as const;
 
 export interface Gift {
   id: string;
@@ -62,7 +69,7 @@ export interface Profile {
   wins: number;
   rounds: number;
   owned: string[];
-  equipped: { tile: string; table: string };
+  equipped: { tile: string; table: string; rack: string };
   lastDaily: number;
   lastSolo: number;
 }
@@ -74,10 +81,28 @@ export function newProfile(): Profile {
     wins: 0,
     rounds: 0,
     owned: COSMETICS.filter((c) => !c.unlock.coins && !c.unlock.level && !c.unlock.wins).map((c) => c.id),
-    equipped: { tile: "tile.classic", table: "table.green" },
+    equipped: { ...DEFAULT_EQUIPPED },
     lastDaily: 0,
     lastSolo: 0,
   };
+}
+
+/**
+ * Fill in fields added since a profile was saved (e.g. the rack slot), so old
+ * profiles on the server or in localStorage keep working.
+ */
+export function normalizeProfile(saved: Partial<Profile> | null | undefined): Profile {
+  const base = newProfile();
+  if (!saved) return base;
+  const p: Profile = { ...base, ...saved, equipped: { ...base.equipped, ...(saved.equipped ?? {}) } };
+  p.owned = [...new Set([...base.owned, ...(saved.owned ?? [])])];
+  return p;
+}
+
+/** A seat's rack skin, safe to draw: unknown ids fall back to classic wood. */
+export function rackSkinOf(p: Profile | null | undefined): string {
+  const id = p?.equipped.rack;
+  return id && COSMETICS.some((c) => c.kind === "rack" && c.id === id) ? id : DEFAULT_EQUIPPED.rack;
 }
 
 /** Level 1 at 0 XP; each level needs a bit more than the last. */
