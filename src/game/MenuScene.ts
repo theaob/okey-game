@@ -5,7 +5,7 @@ import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
 import { type HtmlText, htmlButton, htmlText } from "./html";
-import { centerOnTallScreens, topY } from "./ui";
+import { centerOnTallScreens, topY, fitCamera } from "./ui";
 
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
@@ -16,6 +16,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create() {
+    fitCamera(this);
     account.connect();
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);

@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { PAL } from "./palette";
-import { BUTTON_H, EXTRA_H, SAFE_TOP, buttonTexture, labelTexture } from "./textures";
+import { BUTTON_H, EXTRA_H, SAFE_TOP, TEXT_RES, ZOOM, buttonTexture, labelTexture } from "./textures";
 
 /** Extra hit area around buttons so touch targets reach about 48dp on phones. */
 const HIT_PAD_X = 4;
@@ -12,10 +12,11 @@ export type Button = Phaser.GameObjects.Image & { setLabel: (l: string, en?: boo
 export function makeButton(
   scene: Phaser.Scene, x: number, y: number, w: number, label: string, onTap: () => void, enabled = true, scale = 2,
 ): Button {
-  const img = scene.add.image(x, y, buttonTexture(scene, label, w, enabled, scale)) as Button;
+  const img = scene.add.image(x, y, buttonTexture(scene, label, w, enabled, scale)).setScale(1 / TEXT_RES) as Button;
   let isOn = enabled;
+  const R = TEXT_RES; // the hit area is in texture pixels
   img.setInteractive({
-    hitArea: new Phaser.Geom.Rectangle(-HIT_PAD_X, -HIT_PAD_Y, w + HIT_PAD_X * 2, BUTTON_H + HIT_PAD_Y * 2),
+    hitArea: new Phaser.Geom.Rectangle(-HIT_PAD_X * R, -HIT_PAD_Y * R, (w + HIT_PAD_X * 2) * R, (BUTTON_H + HIT_PAD_Y * 2) * R),
     hitAreaCallback: Phaser.Geom.Rectangle.Contains,
     useHandCursor: true,
   });
@@ -32,9 +33,14 @@ export function makeButton(
   return img;
 }
 
-/** Pixel text. Scale 2 is the readable default on phones; 1 is for dense spots only. */
+/** Outlined UI text. Scale 2 is the readable default on phones; 1 is for dense spots only. */
 export function makeLabel(scene: Phaser.Scene, x: number, y: number, s: string, color: string = PAL.white, scale = 2) {
-  return scene.add.image(x, y, labelTexture(scene, s, color, scale));
+  return scene.add.image(x, y, labelTexture(scene, s, color, scale)).setScale(1 / TEXT_RES);
+}
+
+/** Zoom a scene's camera so the 288-wide world fills the hi-res canvas. Call first in create(). */
+export function fitCamera(scene: Phaser.Scene) {
+  scene.cameras.main.setOrigin(0, 0).setZoom(ZOOM);
 }
 
 /** How far menu content (laid out for the design height) is pushed down on this screen. */

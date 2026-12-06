@@ -1,7 +1,7 @@
 import Phaser from "phaser";
 import { PAL, hex } from "./palette";
-import { UI_FONT } from "./html";
-import { GAME_W, tileKey } from "./textures";
+import { UI_FONT, fontWeight } from "./fonts";
+import { GAME_W, TEXT_RES, tileKey } from "./textures";
 
 /** Full game name. The Android launcher label stays a short "Okey" (strings.xml). */
 export const GAME_NAME = "The AoB's Okey";
@@ -15,7 +15,7 @@ const FAN_R = 210;
 /**
  * The main menu's title: a hand of tiles that drops in face down, fans out and flips
  * over to the joker, then the "The AoB's Okey" wordmark pops in under it. The wordmark
- * is crisp DOM text (Nunito), cel-shaded with CSS, so it stays readable at any size.
+ * is crisp DOM text (the UI font), cel-shaded with CSS, so it stays readable at any size.
  */
 export function drawLogo(scene: Phaser.Scene, cx: number, tilesY: number, wordY: number) {
   injectCss();
@@ -65,7 +65,7 @@ function drawTileFan(scene: Phaser.Scene, cx: number, cy: number) {
       // Rotated tiles come from pre-rotated textures: crisp pixels, no GPU rotation.
       f.s.setTexture(rotatedTile(scene, f.up ? f.face : "tile-back", f.ang));
       f.s.setPosition(Math.round(f.x), Math.round(f.y + bob + f.hop));
-      f.s.setScale(Math.max(0.01, f.sx), 1);
+      f.s.setScale(Math.max(0.01, f.sx) / TEXT_RES, 1 / TEXT_RES);
     });
   };
   tick();
@@ -159,7 +159,7 @@ function rotatedTile(scene: Phaser.Scene, key: string, deg: number): string {
   ctx.translate(size / 2, size / 2);
   ctx.rotate(Phaser.Math.DegToRad(step));
   ctx.drawImage(src, -w / 2, -h / 2, w, h);
-  scene.textures.addCanvas(out, c);
+  scene.textures.addCanvas(out, c)?.setFilter(Phaser.Textures.FilterMode.LINEAR);
   return out;
 }
 
@@ -288,7 +288,7 @@ function injectCss() {
       .map(([a, b]) => `${a! * w}em ${b! * w}em 0 ${ink}`).join(",");
   const css = `
 .aob-logo { position: fixed; z-index: 5; pointer-events: none; user-select: none; transform: translate(-50%, -50%);
-  font-family: ${UI_FONT}; font-weight: 900; line-height: 1; display: flex; flex-direction: column; align-items: center; }
+  font-family: ${UI_FONT}; font-weight: ${fontWeight(900)}; line-height: 1; display: flex; flex-direction: column; align-items: center; }
 .aob-ribbon { font-size: 13em; color: ${PAL.ivoryHi}; padding: 0.22em 1.05em 0.3em; letter-spacing: 0.02em; white-space: nowrap;
   background: linear-gradient(180deg, ${PAL.btnHi} 0 22%, ${PAL.btn} 22% 72%, ${PAL.btnShade} 72%);
   clip-path: polygon(0 0, 100% 0, calc(100% - 0.55em) 50%, 100% 100%, 0 100%, 0.55em 50%);

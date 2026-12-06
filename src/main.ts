@@ -4,21 +4,25 @@ import { GameScene } from "./game/GameScene";
 import { LobbyScene } from "./game/LobbyScene";
 import { MenuScene } from "./game/MenuScene";
 import { ShopScene } from "./game/ShopScene";
-import { GAME_W, fitGameHeight } from "./game/textures";
+import { loadFonts } from "./game/fonts";
+import { GAME_W, fitGameHeight, setRenderScale } from "./game/textures";
 
 async function boot() {
   // Let the WebView report safe-area insets and load the menu font before laying out.
-  await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+  await Promise.race([loadFonts().then(() => document.fonts.ready), new Promise((r) => setTimeout(r, 2500))]);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const host = document.getElementById("game")!;
-  const height = fitGameHeight(host.clientWidth || innerWidth, host.clientHeight || innerHeight);
+  const cssW = host.clientWidth || innerWidth;
+  const height = fitGameHeight(cssW, host.clientHeight || innerHeight);
+  // Render at the screen's real resolution (cameras zoom the 288-wide world) so text is crisp.
+  const zoom = setRenderScale(cssW);
   lockHeightWhileTyping(host);
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: "game",
-    width: GAME_W,
-    height,
+    width: Math.round(GAME_W * zoom),
+    height: Math.round(height * zoom),
     backgroundColor: "#1b4d37",
     pixelArt: true,
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
