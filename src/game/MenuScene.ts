@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { drawLogo } from "./logo";
 import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
@@ -18,13 +19,8 @@ export class MenuScene extends Phaser.Scene {
     account.connect();
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    const word = [[0, 1], [1, 5], [2, 7], [3, 3]] as const;
-    word.forEach(([c, v], i) => {
-      const t = this.add.image(GAME_W / 2 - 33 + i * 22, 110, tileKey(c, v, false));
-      this.tweens.add({ targets: t, y: 104, duration: 700, yoyo: true, repeat: -1, delay: i * 120, ease: "Sine.inOut" });
-    });
-    htmlText(this, GAME_W / 2, 152, "Okey", { size: 44, color: PAL.gold, weight: 900 });
-    htmlText(this, GAME_W / 2, 184, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
+    drawLogo(this, GAME_W / 2, 74, 154);
+    htmlText(this, GAME_W / 2, 198, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
     htmlText(this, GAME_W / 2, 216, "Single player", { size: 10, color: PAL.hint });
     this.button(GAME_W / 2, 240, 220, "Okey 101 vs bots", () => this.scene.start("game", { mode: "101" }));
     this.button(GAME_W / 2, 280, 220, "Classic vs bots", () => this.scene.start("game", { mode: "classic" }));
