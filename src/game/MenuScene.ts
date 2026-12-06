@@ -22,7 +22,6 @@ export class MenuScene extends Phaser.Scene {
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
     drawLogo(this, GAME_W / 2, 74, 154);
-    htmlText(this, GAME_W / 2, 198, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
     htmlText(this, GAME_W / 2, 216, "Single player", { size: 10, color: PAL.hint });
     // One button per playable mode; with only classic it is a plain "Play vs bots".
     const label = (m: string) => (PLAYABLE_MODES.length === 1 ? "Play vs bots" : m === "classic" ? "Classic vs bots" : "Okey 101 vs bots");
