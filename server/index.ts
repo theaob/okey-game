@@ -1,13 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import { handleAdmin } from "./admin";
 import { verifierFromEnv } from "./billing";
+import { ModerationStore } from "./moderation";
 import { ProfileStore } from "./profiles";
 import { Lobby, Session, realTimers } from "./rooms";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const store = ProfileStore.fromEnv();
-const lobby = new Lobby(realTimers, store, verifierFromEnv());
+const lobby = new Lobby(realTimers, store, verifierFromEnv(), ModerationStore.fromEnv());
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || undefined;
 for (const sig of ["SIGINT", "SIGTERM"] as const)
   process.on(sig, () => {
     store.close();
@@ -20,6 +23,7 @@ const http = createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, rooms: lobby.rooms.size }));
     return;
   }
+  if (handleAdmin(lobby, ADMIN_TOKEN, req, res)) return;
   res.writeHead(404).end();
 });
 

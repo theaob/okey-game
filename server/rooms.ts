@@ -6,6 +6,7 @@ import {
   BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, NEXT_ROUND_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
+import { ModerationStore } from "./moderation";
 import { ProfileStore } from "./profiles";
 
 /** Anything that can receive messages (a WebSocket in production, a stub in tests). */
@@ -20,6 +21,8 @@ interface Seat {
   bot: boolean;
 }
 
+/** What a player whose nickname was banned is called. */
+export const BANNED_NAME = "PLAYER";
 const BOT_NAMES = ["BOT ARDA", "BOT DENIZ", "BOT EFE", "BOT IPEK"];
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -165,6 +168,32 @@ export class Room {
     return null;
   }
 
+  /** One player reports another's nickname. Bots and empty seats can't be reported. */
+  report(token: string, target: number, moderation: ModerationStore): string | null {
+    const from = this.seatOf(token);
+    if (from < 0) return "not in this room";
+    const t = Number.isInteger(target) ? this.seats[target] : undefined;
+    if (!t || target === from || t.token.startsWith("bot-")) return "no one to report";
+    const err = moderation.report({
+      room: this.code,
+      reason: "name",
+      reporter: { token, name: this.seats[from]!.name },
+      reported: { token: t.token, name: t.name },
+    });
+    if (err) return err;
+    this.seats[from]!.conn?.send({ t: "reported", seat: target });
+    return null;
+  }
+
+  /** Changes a seated player's name (after a name ban). True if they were here. */
+  rename(token: string, name: string): boolean {
+    const i = this.seatOf(token);
+    if (i < 0) return false;
+    this.seats[i]!.name = name;
+    this.broadcast();
+    return true;
+  }
+
   private nextRound(): void {
     this.match!.startRound();
     this.dealUntil = this.timers.now() + DEAL_MS;
@@ -223,7 +252,14 @@ export class Lobby {
     private timers: Timers = realTimers,
     readonly store: ProfileStore = new ProfileStore(null),
     readonly verifier: PurchaseVerifier = noVerifier,
+    readonly moderation: ModerationStore = new ModerationStore(null),
   ) {}
+
+  /** Bans or unbans a player's nickname; a banned player is shown as PLAYER right away. */
+  banName(token: string, banned: boolean): void {
+    this.moderation.setBanned(token, banned);
+    if (banned) for (const r of this.rooms.values()) r.rename(token, BANNED_NAME);
+  }
 
   create(mode: GameMode = DEFAULT_MODE): Room {
     let code: string;
@@ -262,6 +298,7 @@ export class Session {
     if (msg.t === "hello") {
       this.token = typeof msg.token === "string" && /^[a-z0-9]{16,40}$/.test(msg.token) ? msg.token : this.makeToken();
       this.name = String(msg.name ?? "").toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10) || "PLAYER";
+      if (this.lobby.moderation.isBanned(this.token)) this.name = BANNED_NAME;
       this.conn.send({ t: "welcome", token: this.token });
       return null;
     }
@@ -284,6 +321,7 @@ export class Session {
       return null;
     }
     if (!this.room) return "not in a room";
+    if (msg.t === "report") return this.room.report(this.token, Number(msg.seat), this.lobby.moderation);
     return this.room.handle(this.token, msg);
   }
 

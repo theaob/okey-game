@@ -7,4 +7,6 @@ services:
       - "8787:8787"
     environment:
       PORT: "8787"
+      # Turns on /admin/reports etc. for reviewing reported nicknames (see README).
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
     restart: unless-stopped

@@ -14,6 +14,7 @@ import { PAL } from "./palette";
 import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { allowLandscape } from "./screen";
+import { HIDDEN_LABEL, isHidden, setHidden } from "./hiddenNames";
 
 /** What a rebuild after rotation carries over. */
 type Resume = { slots: (number | null)[]; lastRound: number; reported: number };
@@ -102,8 +103,8 @@ function stackPos(d: number, k: number, count: number): [number, number] {
 let DY = 0;
 /** Top-anchored positions sit below the notch. */
 let TOP = 0;
-/** Names are cut so they fit badges at the readable text size. */
-const short = (n: string) => n.slice(0, 8);
+/** Names are cut so they fit badges at the readable text size. Hidden names never show. */
+const short = (n: string) => (isHidden(n) ? HIDDEN_LABEL : n.slice(0, 8));
 
 type TileSprite = Phaser.GameObjects.Image & { tileId: number };
 
@@ -261,7 +262,13 @@ export class GameScene extends Phaser.Scene {
       });
     this.game.events.on("relayout", relayout);
     this.events.once("shutdown", () => this.game.events.off("relayout", relayout));
-    if (this.ctl instanceof OnlineController) this.ctl.onGift = (from, to, gift) => this.playGift(from, to, gift);
+    if (this.ctl instanceof OnlineController) {
+      this.ctl.onGift = (from, to, gift) => this.playGift(from, to, gift);
+      this.ctl.onReported = (seat) => {
+        this.reportedNames.add(this.v.names[seat]!);
+        this.say("Reported. Thanks for telling us", PAL.gold, true);
+      };
+    }
 
     // Turn countdown for online games.
     this.time.addEvent({ delay: 250, loop: true, callback: () => this.tickTimer() });
@@ -802,6 +809,8 @@ export class GameScene extends Phaser.Scene {
   // ---------- gifts ----------
 
   private picker: Phaser.GameObjects.GameObject[] = [];
+  /** Names this player already reported in this game, so the button says so. */
+  private reportedNames = new Set<string>();
 
   private closeGiftPicker() {
     for (const o of this.picker) o.destroy();
@@ -815,7 +824,8 @@ export class GameScene extends Phaser.Scene {
     const cx = CX;
     const cy = LANDSCAPE ? Math.round(GAME_H / 2) : 210;
     g.push(this.add.rectangle(cx, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.35).setDepth(D).setInteractive().on("pointerup", () => this.closeGiftPicker()));
-    g.push(this.add.image(cx, cy, panelTexture(this, 264, 132)).setDepth(D + 1).setInteractive());
+    // Taller than the gifts need: the bottom row holds Report and Hide for the player's nickname.
+    g.push(this.add.image(cx, cy + 20, panelTexture(this, 264, 176)).setDepth(D + 1).setInteractive());
     g.push(makeLabel(this, cx, cy - 50, `Gift to ${short(this.v.names[to]!)}`, PAL.gold).setDepth(D + 2));
     GIFTS.forEach((gift, i) => {
       const x = cx - 96 + i * 64;
@@ -836,6 +846,22 @@ export class GameScene extends Phaser.Scene {
       });
     });
     g.push(makeLabel(this, cx, cy + 52, `You have ${account.profile.coins}`, PAL.hint).setDepth(D + 2));
+    const name = this.v.names[to]!;
+    const bot = this.v.bots[to];
+    const reported = this.reportedNames.has(name);
+    g.push(
+      makeButton(this, cx - 62, cy + 84, 116, reported ? "Reported" : "Report name", () => {
+        (this.ctl as OnlineController).report(to);
+        this.closeGiftPicker();
+      }, !bot && !reported).setDepth(D + 2),
+    );
+    g.push(
+      makeButton(this, cx + 62, cy + 84, 116, isHidden(name) ? "Show name" : "Hide name", () => {
+        setHidden(name, !isHidden(name));
+        this.closeGiftPicker();
+        this.render();
+      }).setDepth(D + 2),
+    );
   }
 
   /** Where a seat sits on screen, for gift flights. */

@@ -100,6 +100,28 @@ Everything is cosmetic and never affects who wins.
 Profiles live on the server, keyed by a device token, and are saved to
 `$DATA_DIR/profiles.json` (`/data` in the Docker image, so mount a volume).
 
+### Reporting nicknames
+
+Nicknames are free text, so in an online game players can tap another
+player's badge and pick **Report name** (or **Hide name**, which only hides it
+on their own phone). Bots can't be reported, and each player can file at most
+20 reports a day.
+
+Reports are appended to `$DATA_DIR/reports.jsonl` and logged as `report: ...`
+lines. To review them over HTTP, set `ADMIN_TOKEN` on the server (the admin
+endpoints are off without it):
+
+```sh
+# Reported players, most reported first, plus every report
+curl -H "Authorization: Bearer $ADMIN_TOKEN" https://okey.onurbaykal.com/admin/reports
+# Replace a player's nickname with PLAYER, now and on every later visit
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://okey.onurbaykal.com/admin/ban?token=<player token>"
+# Undo it
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://okey.onurbaykal.com/admin/unban?token=<player token>"
+```
+
+Name bans are kept in `$DATA_DIR/name-bans.json`.
+
 ### Play Billing setup
 
 1. In Play Console, create one-time consumable products `coins_500`,
@@ -112,7 +134,8 @@ Profiles live on the server, keyed by a device token, and are saved to
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Service account key (JSON string) used to verify purchases |
 | `ANDROID_PACKAGE` | App id, default `com.onurbaykal.okey` |
 | `ALLOW_TEST_PURCHASES=1` | Dev only: accept fake `test-` tokens (what the web build sends) |
-| `DATA_DIR` | Where profiles are stored |
+| `DATA_DIR` | Where profiles, reports and name bans are stored |
+| `ADMIN_TOKEN` | Turns on the `/admin/*` report endpoints; use a long random string |
 
 The server verifies every purchase token with Google and credits each token
 only once. Without either verifier configured, purchases are refused.
