@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ServerMsg } from "../src/net/protocol";
+import { DEAL_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
 /** Manual clock so tests can fast-forward bot turns and timeouts. */
@@ -73,7 +73,13 @@ describe("rooms", () => {
     b.send({ t: "join", code: a.last("room")!.code });
     a.send({ t: "start" });
     const v = a.last("state")!.view;
+    const me = v.current === 0 ? a : b;
     const notMe = v.current === 0 ? b : a;
+    // Everyone watches the deal before the first move.
+    me.send({ t: "act", action: { type: "drawPile" } });
+    expect(me.last("error")!.msg).toBe("still dealing");
+    timers.advance(DEAL_MS);
+    expect(a.last("state")!.view.current).toBe(v.current);
     notMe.send({ t: "act", action: { type: "drawPile" } });
     expect(notMe.last("error")!.msg).toBe("not your turn");
     // Nobody acts: the AI covers timeouts and bots until the round ends.
@@ -110,6 +116,7 @@ describe("rooms", () => {
     expect(b.last("room")!.mode).toBe("classic");
     b.s.leave(); // bots fill the other seats, so turns come round quickly
     a.send({ t: "start" });
+    timers.advance(DEAL_MS);
     const v = a.last("state")!.view;
     expect(v.mode).toBe("classic");
     expect(v.totals).toEqual([20, 20, 20, 20]);
