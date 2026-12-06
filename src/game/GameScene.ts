@@ -13,6 +13,8 @@ import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
 import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
+import { TileJuice, burst, popIn, popText, ring, shake, squash } from "./juice";
+import { sfx } from "./sfx";
 import { allowLandscape } from "./screen";
 
 /** What a rebuild after rotation carries over. */
@@ -123,6 +125,7 @@ export class GameScene extends Phaser.Scene {
   private lastRound = 0;
   private errorUntil = -1;
   private indicatorImg!: Phaser.GameObjects.Image;
+  private juice!: TileJuice;
   /** True while the opening deal plays; input waits and updates queue up. */
   private dealing = false;
   private pending: TableView | null = null;
@@ -209,6 +212,7 @@ export class GameScene extends Phaser.Scene {
     fitCamera(this, true);
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
+    this.juice = new TileJuice(this);
     this.add.image(RACK_X, RACK_Y, rackKey(this, account.profile.equipped.rack)).setOrigin(0);
     makeButton(this, UI.menu[0]!, UI.menu[1]!, 58, "Menu", () => {
       this.ctl.leave();
@@ -274,6 +278,7 @@ export class GameScene extends Phaser.Scene {
       this.pending = v;
       return;
     }
+    const prev = this.v;
     const newRound = v.roundNo !== this.lastRound;
     this.v = v;
     this.tiles = new Map(v.myRack.map((t) => [t.id, t]));
@@ -292,6 +297,7 @@ export class GameScene extends Phaser.Scene {
       this.reported = v.roundNo;
       this.showRoundOver();
     }
+    if (prev && !newRound) this.celebrate(prev);
   }
 
   private rel(p: number) {
@@ -491,6 +497,7 @@ export class GameScene extends Phaser.Scene {
         s.tileId = id;
         s.setInteractive({ draggable: true, useHandCursor: true });
         this.sprites.set(id, s);
+        this.juice.attach(s);
         if (isWild(t, okey)) s.setData("mark", this.add.image(0, 0, "okey-mark").setOrigin(0).setDepth(11));
       }
       s.setDepth(10);
@@ -680,6 +687,10 @@ export class GameScene extends Phaser.Scene {
 
   private say(msg: string, color: string = PAL.ivory, sticky = false) {
     if (sticky) this.errorUntil = this.time.now + 1800;
+    if (sticky && color === PAL.danger) {
+      sfx.nope();
+      squash(this, this.status, 0.25);
+    }
     const scale = labelWidth(msg, 2) > GAME_W - 8 ? 1 : 2;
     this.status.setTexture(labelTexture(this, msg, color, scale));
   }
@@ -690,6 +701,130 @@ export class GameScene extends Phaser.Scene {
     const secs = Math.max(0, Math.ceil((d - Date.now()) / 1000));
     const mine = this.v.current === this.v.seat;
     this.timerLabel.setTexture(labelTexture(this, `${secs}s`, mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
+  }
+
+  // ---------- game feel ----------
+
+  /** Images drawn by render() whose centre is near a point. */
+  private drawnAt(x: number, y: number, r = 3) {
+    return this.dynamic.filter(
+      (o): o is Phaser.GameObjects.Image =>
+        o instanceof Phaser.GameObjects.Image &&
+        Math.abs(o.x + o.displayWidth * (0.5 - o.originX) - x) <= r + o.displayWidth / 2 &&
+        Math.abs(o.y + o.displayHeight * (0.5 - o.originY) - y) <= r + o.displayHeight / 2,
+    );
+  }
+
+  /** Pops, sounds and shakes for whatever just changed on the table. */
+  private celebrate(prev: TableView) {
+    const v = this.v;
+    const sparks = [0xf2c14e, 0xfffaf0, 0xe0803a];
+
+    // Discards slap onto the table.
+    for (let p = 0; p < PLAYERS; p++) {
+      if (v.discards[p]!.length <= prev.discards[p]!.length) continue;
+      const [x, y] = SEAT[this.rel(p)]!.discard;
+      const top = this.drawnAt(x, y).find((o) => o.texture.key.startsWith("tile"));
+      if (top) popIn(this, top, 0, 0.6);
+      this.time.delayedCall(90, () => {
+        sfx.slap(p === v.seat);
+        burst(this, x, y + 8, [0xfffaf0, 0xdcc8a0], 6, 40);
+        if (p === v.seat) shake(this, 0.6);
+      });
+    }
+
+    // New melds and tiles added to melds count up tile by tile, then the score lands.
+    let step = 0;
+    v.tableMelds.forEach((m, i) => {
+      const before = prev.tableMelds[i]?.tiles.length ?? 0;
+      if (m.tiles.length <= before) return;
+      const b = this.meldBounds[i];
+      if (!b) return;
+      const minis = this.dynamic.filter(
+        (o): o is Phaser.GameObjects.Image =>
+          o instanceof Phaser.GameObjects.Image && o.y === b.y && o.x >= b.x && o.x < b.x + b.w && o.originX === 0,
+      );
+      const atEnd = before > 0 && prev.tableMelds[i]!.tiles[0]!.id === m.tiles[0]!.id;
+      const added = m.tiles.length - before;
+      const fresh = before === 0 ? minis : minis.filter((_, k) => (atEnd ? k >= before : k < added));
+      const start = step;
+      fresh.forEach((img, k) => {
+        const delay = (start + k) * 70;
+        popIn(this, img, delay, 0.8);
+        this.time.delayedCall(delay, () => sfx.count(start + k));
+      });
+      step += fresh.length;
+      const val = meldValue(m.tiles, v.okey);
+      const label = val > 0 ? `+${val}` : "Pair";
+      const at = step * 70 + 60;
+      this.time.delayedCall(at, () => {
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        popText(this, cx, cy - 18, label, PAL.gold, 3, 520);
+        burst(this, cx, cy, sparks, 10, 70);
+        ring(this, cx, cy, 0xf2c14e, 14);
+        sfx.score(val >= 30);
+        shake(this, val >= 30 ? 1.3 : 0.8);
+      });
+    });
+
+    // Opening is a big moment.
+    for (let p = 0; p < PLAYERS; p++) {
+      if (!v.opened[p] || prev.opened[p]) continue;
+      const [x, y] = this.seatPoint(p);
+      const mine = p === v.seat;
+      this.time.delayedCall(step * 70 + 380, () => {
+        const cy = TABLES[0]!.y + TABLES[0]!.h / 2 + 20;
+        popText(this, mine ? CX : x, mine ? cy : y - 30, mine ? "Opened!" : "Open!", PAL.gold, mine ? 4 : 2, 800);
+        if (mine) {
+          burst(this, CX, cy, sparks, 18, 120);
+          ring(this, CX, cy, 0xf2c14e, 40);
+          shake(this, 2);
+        }
+      });
+    }
+
+    // Classic: showing the indicator.
+    for (let p = 0; p < PLAYERS; p++) {
+      if (!v.shownIndicator[p] || prev.shownIndicator[p]) continue;
+      squash(this, this.indicatorImg, 0.35);
+      popText(this, INDICATOR_X, MID_Y - 26, "Shown!", PAL.gold, 2, 500);
+      sfx.score(false);
+    }
+
+    // A drawn tile drops into the rack with a bounce.
+    for (const id of this.tiles.keys()) {
+      if (prev.myRack.some((t) => t.id === id)) continue;
+      const s = this.sprites.get(id);
+      if (s) this.juice.bump(s, 1.2);
+      sfx.draw();
+    }
+
+    // Your turn: a soft chime and a nudge on the status line.
+    if (v.current === v.seat && prev.current !== v.seat && v.phase !== "roundOver") {
+      sfx.turn();
+      squash(this, this.status, -0.3);
+    }
+
+    // Round over: the title slams in.
+    if (v.phase === "roundOver" && prev.phase !== "roundOver") {
+      const win = v.winner === v.seat;
+      const [panel, title] = [this.overlay[1], this.overlay[2]] as Phaser.GameObjects.Image[];
+      if (panel) popIn(this, panel, 0, 0.3);
+      if (title) popIn(this, title, 120, 1.4);
+      this.overlay.slice(3).forEach((o, k) => o instanceof Phaser.GameObjects.Image && popIn(this, o, 200 + k * 18, 0.4));
+      this.time.delayedCall(140, () => {
+        if (win) {
+          sfx.win();
+          shake(this, 3);
+          for (let k = 0; k < 4; k++)
+            this.time.delayedCall(k * 140, () => burst(this, CX - 104 + Math.random() * 208, 120 + Math.random() * 60, sparks, 16, 130));
+        } else {
+          sfx.lose();
+          shake(this, 0.8);
+        }
+      });
+    }
   }
 
   // ---------- dealing ----------
