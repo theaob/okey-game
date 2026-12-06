@@ -67,6 +67,7 @@ export class LobbyScene extends Phaser.Scene {
   private entry: Thing[] = [];
   private inputs: HTMLInputElement[] = [];
   private mode: GameMode = DEFAULT_MODE;
+  private countdown: Phaser.Time.TimerEvent | null = null;
 
   constructor() {
     super("lobby");
@@ -79,6 +80,7 @@ export class LobbyScene extends Phaser.Scene {
     htmlButton(this, 32, topY(18), 58, "Back", () => this.exit());
     this.msg = htmlText(this, GAME_W / 2, 470, "", { size: 11 });
     this.roomObjs = [];
+    this.countdown = null;
     this.showEntry();
   }
 
@@ -96,10 +98,11 @@ export class LobbyScene extends Phaser.Scene {
       });
       this.entry.push(modeBtn);
     }
-    this.entry.push(htmlButton(this, GAME_W / 2, 212 + dy, 200, "Create room", () => this.go(nameEl.value, null)));
-    this.entry.push(htmlText(this, GAME_W / 2, 256 + dy, "Or join with a code", { size: 11, color: PAL.hint }));
-    const codeEl = domInput(this, GAME_W / 2, 282 + dy, 120, "CODE", "", 4);
-    this.entry.push(htmlButton(this, GAME_W / 2, 326 + dy, 200, "Join room", () => this.go(nameEl.value, codeEl.value)));
+    this.entry.push(htmlButton(this, GAME_W / 2, 212 + dy, 200, "Quick match", () => this.go(nameEl.value, "quick")));
+    this.entry.push(htmlText(this, GAME_W / 2, 256 + dy, "Or play with friends", { size: 11, color: PAL.hint }));
+    this.entry.push(htmlButton(this, GAME_W / 2, 282 + dy, 200, "Create room", () => this.go(nameEl.value, null)));
+    const codeEl = domInput(this, GAME_W / 2 - 52, 326 + dy, 96, "CODE", "", 4);
+    this.entry.push(htmlButton(this, GAME_W / 2 + 50, 326 + dy, 100, "Join", () => this.go(nameEl.value, codeEl.value)));
     this.inputs = [nameEl, codeEl];
     // The keyboard's Go key: next field from the name, join from the code.
     const onKey = (el: HTMLInputElement, act: () => void) =>
@@ -112,15 +115,17 @@ export class LobbyScene extends Phaser.Scene {
     onKey(codeEl, () => (codeEl.blur(), this.go(nameEl.value, codeEl.value)));
   }
 
+  /** code: a room code to join, null to create a private room, "quick" to matchmake. */
   private go(nameRaw: string, code: string | null) {
     const name = clean(nameRaw, 10).trim();
     if (!name) return this.say("Pick a nickname first", PAL.danger);
-    if (code !== null && code.trim().length !== 4) return this.say("Codes have 4 letters", PAL.danger);
+    const quick = code === "quick";
+    if (code !== null && !quick && code.trim().length !== 4) return this.say("Codes have 4 letters", PAL.danger);
     localStorage.setItem("okey.name", name);
     for (const el of this.inputs) el.remove();
     for (const o of this.entry) o.destroy();
     this.entry = [];
-    this.say("Connecting...");
+    this.say(quick ? "Finding a table..." : "Connecting...");
     const ctl = new OnlineController(name);
     this.ctl = ctl;
     ctl.onError = (m) => {
@@ -135,19 +140,27 @@ export class LobbyScene extends Phaser.Scene {
       this.scene.start("game", { controller: ctl });
     };
     ctl.connect();
-    if (code === null) ctl.create(this.mode);
+    if (quick) ctl.quick();
+    else if (code === null) ctl.create(this.mode);
     else ctl.join(code.trim().toUpperCase());
   }
 
   private showRoom(r: RoomState) {
     for (const o of this.roomObjs) o.destroy();
     this.roomObjs = [];
+    this.countdown?.remove();
+    this.countdown = null;
     const add = <T extends Thing>(o: T) => (this.roomObjs.push(o), o);
-    add(htmlText(this, GAME_W / 2, 98, "Room code", { size: 11, color: PAL.hint }));
-    add(htmlText(this, GAME_W / 2, 126, r.code, { size: 30, color: PAL.white, weight: 900, spacing: 0.18 }));
-    add(htmlText(this, GAME_W / 2, 154, PLAYABLE_MODES.length > 1 ? `${r.mode === "classic" ? "Classic Okey" : "Okey 101"} · share the code` : "Share the code", {
-      size: 10, color: PAL.hint,
-    }));
+    if (r.quick) {
+      add(htmlText(this, GAME_W / 2, 104, "Quick match", { size: 20, color: PAL.white, weight: 900 }));
+      add(htmlText(this, GAME_W / 2, 140, "Waiting for players", { size: 11, color: PAL.hint }));
+    } else {
+      add(htmlText(this, GAME_W / 2, 98, "Room code", { size: 11, color: PAL.hint }));
+      add(htmlText(this, GAME_W / 2, 126, r.code, { size: 30, color: PAL.white, weight: 900, spacing: 0.18 }));
+      add(htmlText(this, GAME_W / 2, 154, PLAYABLE_MODES.length > 1 ? `${r.mode === "classic" ? "Classic Okey" : "Okey 101"} · share the code` : "Share the code", {
+        size: 10, color: PAL.hint,
+      }));
+    }
     r.seats.forEach((s, i) => {
       const y = 192 + i * 34;
       add(this.add.image(GAME_W / 2, y, panelTexture(this, 250, 30, i === r.you ? "#6a4a2a" : "#4a3a5a")));
@@ -155,9 +168,17 @@ export class LobbyScene extends Phaser.Scene {
       add(htmlText(this, GAME_W / 2, y - 1, label, { size: 12, color: i === r.you ? PAL.gold : s ? PAL.white : PAL.hint }));
     });
     const host = r.seats[r.you]?.host;
-    if (host) add(htmlButton(this, GAME_W / 2, 350, 200, "Start game", () => this.ctl?.start()));
+    if (r.quick && r.startsIn != null) {
+      // Count down locally from the server's figure; bots take the empty seats at zero.
+      const at = Date.now() + r.startsIn;
+      const label = add(htmlText(this, GAME_W / 2, host ? 330 : 350, "", { size: 12, color: PAL.gold }));
+      const tick = () => label.setText(`Bots fill empty seats in ${Math.max(0, Math.ceil((at - Date.now()) / 1000))}s`);
+      tick();
+      this.countdown = this.time.addEvent({ delay: 250, loop: true, callback: tick });
+      if (host) add(htmlButton(this, GAME_W / 2, 360, 200, "Start now", () => this.ctl?.start()));
+    } else if (host) add(htmlButton(this, GAME_W / 2, 350, 200, "Start game", () => this.ctl?.start()));
     else add(htmlText(this, GAME_W / 2, 350, "Waiting for host", { size: 12, color: PAL.gold }));
-    add(htmlButton(this, GAME_W / 2, 392, 200, "Leave room", () => this.exit()));
+    add(htmlButton(this, GAME_W / 2, r.quick && host ? 406 : 392, 200, "Leave room", () => this.exit()));
     this.say("");
   }
 
