@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { PAL } from "./palette";
+import { allowLandscape } from "./screen";
 import { BUTTON_H, EXTRA_H, SAFE_TOP, TEXT_RES, ZOOM, buttonTexture, labelTexture } from "./textures";
 
 /** Extra hit area around buttons so touch targets reach about 48dp on phones. */
@@ -38,8 +39,13 @@ export function makeLabel(scene: Phaser.Scene, x: number, y: number, s: string, 
   return scene.add.image(x, y, labelTexture(scene, s, color, scale)).setScale(1 / TEXT_RES);
 }
 
-/** Zoom a scene's camera so the 288-wide world fills the hi-res canvas. Call first in create(). */
-export function fitCamera(scene: Phaser.Scene) {
+/**
+ * Zoom a scene's camera so the world fills the hi-res canvas. Call first in create().
+ * Only the play screen passes landscapeOk: menus keep the portrait world (and, on the
+ * phone, lock the screen to portrait).
+ */
+export function fitCamera(scene: Phaser.Scene, landscapeOk = false) {
+  allowLandscape(scene.game, landscapeOk);
   scene.cameras.main.setOrigin(0, 0).setZoom(ZOOM);
 }
 

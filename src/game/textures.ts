@@ -8,7 +8,14 @@ export const MINI_W = 14;
 export const MINI_H = 19;
 /** Tile textures are drawn at TEXT_RES; show them at this scale. */
 export const tileScale = () => 1 / TEXT_RES;
-export const GAME_W = 288;
+/** Width of the portrait world every menu is laid out in. */
+export const PORTRAIT_W = 288;
+/** World width: 288 in portrait; wider when the play screen is in landscape (see fitWorld). */
+export let GAME_W = PORTRAIT_W;
+/** True while the world is laid out for a landscape screen (play screen only). */
+export let LANDSCAPE = false;
+/** Landscape design height; the width follows the screen's aspect ratio. */
+export const LAND_H = 320;
 /** Design height; the real height grows with taller phones (see fitGameHeight). */
 export const BASE_H = 512;
 export let GAME_H = BASE_H;
@@ -17,6 +24,8 @@ export let EXTRA_H = 0;
 /** Screen insets (notch, gesture bar) in game pixels. The felt is drawn under them; UI stays clear. */
 export let SAFE_TOP = 0;
 export let SAFE_BOTTOM = 0;
+export let SAFE_LEFT = 0;
+export let SAFE_RIGHT = 0;
 
 /**
  * The canvas is rendered at the phone's real pixel resolution: cameras zoom the 288-wide
@@ -24,38 +33,71 @@ export let SAFE_BOTTOM = 0;
  */
 export let ZOOM = 1;
 export let TEXT_RES = 1;
-export function setRenderScale(cssW: number): number {
-  ZOOM = Math.min(5, Math.max(1, (cssW * (window.devicePixelRatio || 1)) / GAME_W));
-  TEXT_RES = Math.ceil(ZOOM);
-  return ZOOM;
+/**
+ * Pick the texture resolution once at boot. It must not change later (tile and text
+ * textures are drawn at it), so it covers both orientations of this screen.
+ */
+export function initTextRes(cssW: number, cssH: number) {
+  const short = Math.min(cssW, cssH);
+  const long = Math.max(cssW, cssH);
+  fitWorld(true, long, short);
+  const land = ZOOM;
+  fitWorld(false, short, long);
+  TEXT_RES = Math.ceil(Math.max(land, ZOOM));
 }
 
 /** Safe-area insets in CSS px, as the WebView reports them. */
-function cssInsets(): { top: number; bottom: number } {
+function cssInsets(): { top: number; bottom: number; left: number; right: number } {
   const probe = document.createElement("div");
   probe.style.cssText =
     "position:fixed;visibility:hidden;pointer-events:none;" +
     "padding-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));" +
-    "padding-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));";
+    "padding-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));" +
+    "padding-left:max(env(safe-area-inset-left,0px),var(--safe-area-inset-left,0px));" +
+    "padding-right:max(env(safe-area-inset-right,0px),var(--safe-area-inset-right,0px));";
   document.body.appendChild(probe);
   const cs = getComputedStyle(probe);
-  const r = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 };
+  const r = {
+    top: parseFloat(cs.paddingTop) || 0,
+    bottom: parseFloat(cs.paddingBottom) || 0,
+    left: parseFloat(cs.paddingLeft) || 0,
+    right: parseFloat(cs.paddingRight) || 0,
+  };
   probe.remove();
   return r;
 }
 
 /**
- * Match the game's height to the screen's aspect ratio so the canvas covers the whole
- * phone, edge to edge, and measure the notch/gesture insets so UI can stay clear of them.
+ * Size the world for this screen and measure the notch/gesture insets so UI can stay
+ * clear of them. Portrait: 288 wide, height matched to the screen's aspect ratio so the
+ * canvas covers the phone edge to edge. Landscape (play screen only): LAND_H tall and as
+ * wide as the aspect ratio gives, at least 520. Also sets ZOOM, the camera zoom that
+ * fills the canvas, which is rendered at the screen's real resolution.
  */
-export function fitGameHeight(viewW: number, viewH: number): number {
-  const k = GAME_W / Math.max(1, viewW);
+export function fitWorld(landscape: boolean, viewW: number, viewH: number): { w: number; h: number } {
+  LANDSCAPE = landscape;
   const ins = cssInsets();
-  SAFE_TOP = Math.ceil(ins.top * k);
-  SAFE_BOTTOM = Math.ceil(ins.bottom * k);
-  GAME_H = Math.max(BASE_H + SAFE_TOP + SAFE_BOTTOM, Math.min(780, Math.round(viewH * k)));
-  EXTRA_H = GAME_H - BASE_H - SAFE_TOP - SAFE_BOTTOM;
-  return GAME_H;
+  if (landscape) {
+    GAME_W = Math.max(520, Math.round((LAND_H * viewW) / Math.max(1, viewH)));
+    const k = GAME_W / Math.max(1, viewW);
+    GAME_H = Math.max(LAND_H, Math.round(viewH * k));
+    SAFE_TOP = Math.ceil(ins.top * k);
+    SAFE_BOTTOM = Math.ceil(ins.bottom * k);
+    SAFE_LEFT = Math.ceil(ins.left * k);
+    SAFE_RIGHT = Math.ceil(ins.right * k);
+    EXTRA_H = GAME_H - LAND_H;
+  } else {
+    GAME_W = PORTRAIT_W;
+    const k = GAME_W / Math.max(1, viewW);
+    SAFE_TOP = Math.ceil(ins.top * k);
+    SAFE_BOTTOM = Math.ceil(ins.bottom * k);
+    SAFE_LEFT = SAFE_RIGHT = 0;
+    GAME_H = Math.max(BASE_H + SAFE_TOP + SAFE_BOTTOM, Math.min(780, Math.round(viewH * k)));
+    EXTRA_H = GAME_H - BASE_H - SAFE_TOP - SAFE_BOTTOM;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  ZOOM = Math.min(5, Math.max(1, Math.min(viewW / GAME_W, viewH / GAME_H) * dpr));
+  return { w: GAME_W, h: GAME_H };
 }
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -314,7 +356,7 @@ export const TABLES: Record<string, [string, string, string, string]> = {
 /** Texture key for a table felt, drawing it on first use. */
 export function tableKey(scene: Phaser.Scene, id: string): string {
   if (!TABLES[id]) id = "table.green";
-  const key = `felt:${id}`;
+  const key = `felt:${id}:${GAME_W}x${GAME_H}`;
   if (scene.textures.exists(key)) return key;
   const [hi, base, shade, deep] = TABLES[id]!;
   const [cv, ctx] = canvas(GAME_W, GAME_H);
