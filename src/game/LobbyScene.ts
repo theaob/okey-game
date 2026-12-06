@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import type { GameMode } from "../core/match";
+import { DEFAULT_MODE, type GameMode, PLAYABLE_MODES } from "../core/match";
 import { OnlineController, RoomState } from "./controller";
 import { PAL } from "./palette";
 import { account } from "./account";
@@ -66,7 +66,7 @@ export class LobbyScene extends Phaser.Scene {
   private msg!: HtmlText;
   private entry: Thing[] = [];
   private inputs: HTMLInputElement[] = [];
-  private mode: GameMode = "101";
+  private mode: GameMode = DEFAULT_MODE;
 
   constructor() {
     super("lobby");
@@ -86,16 +86,20 @@ export class LobbyScene extends Phaser.Scene {
     const name = clean(localStorage.getItem("okey.name") ?? "", 10);
     this.entry.push(htmlText(this, GAME_W / 2, 98, "Your nickname", { size: 11, color: PAL.hint }));
     const nameEl = domInput(this, GAME_W / 2, 124, 200, "NICKNAME", name, 10);
-    const modeLabel = () => (this.mode === "classic" ? "Game: Classic" : "Game: Okey 101");
-    const modeBtn = htmlButton(this, GAME_W / 2, 172, 200, modeLabel(), () => {
-      this.mode = this.mode === "classic" ? "101" : "classic";
-      modeBtn.setLabel(modeLabel());
-    });
-    this.entry.push(modeBtn);
-    this.entry.push(htmlButton(this, GAME_W / 2, 212, 200, "Create room", () => this.go(nameEl.value, null)));
-    this.entry.push(htmlText(this, GAME_W / 2, 256, "Or join with a code", { size: 11, color: PAL.hint }));
-    const codeEl = domInput(this, GAME_W / 2, 282, 120, "CODE", "", 4);
-    this.entry.push(htmlButton(this, GAME_W / 2, 326, 200, "Join room", () => this.go(nameEl.value, codeEl.value)));
+    // Mode picker only when there is more than one mode to pick.
+    const dy = PLAYABLE_MODES.length > 1 ? 0 : -40;
+    if (PLAYABLE_MODES.length > 1) {
+      const modeLabel = () => (this.mode === "classic" ? "Game: Classic" : "Game: Okey 101");
+      const modeBtn = htmlButton(this, GAME_W / 2, 172, 200, modeLabel(), () => {
+        this.mode = PLAYABLE_MODES[(PLAYABLE_MODES.indexOf(this.mode) + 1) % PLAYABLE_MODES.length] ?? DEFAULT_MODE;
+        modeBtn.setLabel(modeLabel());
+      });
+      this.entry.push(modeBtn);
+    }
+    this.entry.push(htmlButton(this, GAME_W / 2, 212 + dy, 200, "Create room", () => this.go(nameEl.value, null)));
+    this.entry.push(htmlText(this, GAME_W / 2, 256 + dy, "Or join with a code", { size: 11, color: PAL.hint }));
+    const codeEl = domInput(this, GAME_W / 2, 282 + dy, 120, "CODE", "", 4);
+    this.entry.push(htmlButton(this, GAME_W / 2, 326 + dy, 200, "Join room", () => this.go(nameEl.value, codeEl.value)));
     this.inputs = [nameEl, codeEl];
     // The keyboard's Go key: next field from the name, join from the code.
     const onKey = (el: HTMLInputElement, act: () => void) =>
@@ -141,7 +145,7 @@ export class LobbyScene extends Phaser.Scene {
     const add = <T extends Thing>(o: T) => (this.roomObjs.push(o), o);
     add(htmlText(this, GAME_W / 2, 98, "Room code", { size: 11, color: PAL.hint }));
     add(htmlText(this, GAME_W / 2, 126, r.code, { size: 30, color: PAL.white, weight: 900, spacing: 0.18 }));
-    add(htmlText(this, GAME_W / 2, 154, `${r.mode === "classic" ? "Classic Okey" : "Okey 101"} · share the code`, {
+    add(htmlText(this, GAME_W / 2, 154, PLAYABLE_MODES.length > 1 ? `${r.mode === "classic" ? "Classic Okey" : "Okey 101"} · share the code` : "Share the code", {
       size: 10, color: PAL.hint,
     }));
     r.seats.forEach((s, i) => {

@@ -1,5 +1,5 @@
 import { rackSkinOf } from "../core/economy";
-import { Action, GameMode, Match } from "../core/match";
+import { Action, DEFAULT_MODE, GameMode, Match } from "../core/match";
 import { PLAYERS } from "../core/okey101";
 import { TableView, viewFor } from "../core/view";
 import { DEAL_MS, type ClientMsg, type SeatSummary, type ServerMsg } from "../net/protocol";
@@ -35,7 +35,7 @@ export class LocalController implements Controller {
   private dealUntil = 0;
   private paused = false;
 
-  constructor(mode: GameMode = "101") {
+  constructor(mode: GameMode = DEFAULT_MODE) {
     this.match = new Match(0, undefined, mode);
   }
 
@@ -141,7 +141,7 @@ export class OnlineController implements Controller {
     ws.onerror = () => this.onError("cannot reach server");
   }
 
-  create(mode: GameMode = "101") {
+  create(mode: GameMode = DEFAULT_MODE) {
     this.send({ t: "create", mode });
   }
   join(code: string) {
