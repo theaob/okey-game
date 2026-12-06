@@ -119,6 +119,7 @@ export class OnlineController implements Controller {
   onRoom: (r: RoomState) => void = () => {};
   onClose: () => void = () => {};
   onGift: (from: number, to: number, gift: string) => void = () => {};
+  onReported: (seat: number) => void = () => {};
   private ws: WebSocket | null = null;
   private queue: ClientMsg[] = [];
   private closedByUs = false;
@@ -166,9 +167,13 @@ export class OnlineController implements Controller {
   gift(to: number, gift: string) {
     this.send({ t: "gift", to, gift });
   }
+  report(seat: number) {
+    this.send({ t: "report", seat });
+  }
   /** The server keeps our seat (and plays out our turns) while we're on the menu. */
   pause() {
     this.onGift = () => {};
+    this.onReported = () => {};
   }
   resume() {}
   leave() {
@@ -203,6 +208,9 @@ export class OnlineController implements Controller {
         break;
       case "gift":
         this.onGift(m.from, m.to, m.gift);
+        break;
+      case "reported":
+        this.onReported(m.seat);
         break;
       case "profile":
         account.applyProfile(m.profile);

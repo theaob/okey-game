@@ -25,7 +25,8 @@ export type ClientMsg =
   | { t: "daily" }
   | { t: "solo"; won: boolean }
   | { t: "iap"; product: string; token: string }
-  | { t: "gift"; to: number; gift: string };
+  | { t: "gift"; to: number; gift: string }
+  | { t: "report"; seat: number };
 
 export type ServerMsg =
   | { t: "welcome"; token: string }
@@ -35,7 +36,8 @@ export type ServerMsg =
   | { t: "left" }
   | { t: "profile"; profile: Profile }
   | { t: "gift"; from: number; to: number; gift: string }
-  | { t: "iapDone"; token: string; ok: boolean };
+  | { t: "iapDone"; token: string; ok: boolean }
+  | { t: "reported"; seat: number };
 
 export const TURN_MS = 30_000;
 export const BOT_DELAY_MS = 800;
