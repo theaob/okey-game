@@ -215,42 +215,50 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
 export type RackWood = [string, string, string, string];
 export const CLASSIC_WOOD: RackWood = [PAL.woodHi, PAL.wood, PAL.woodShade, PAL.woodDeep];
 
-/** Opponent racks hold this many face-down tiles before they grow. */
-const OPP_CAP = 22;
+/** Each row of an opponent's rack holds this many face-down tiles before it grows. */
+const OPP_ROW = 12;
 /** Width of one face-down tile on an opponent rack. */
 const OPP_PITCH = 6;
 
 /** Size of an opponent rack laid out across the screen (top seat); side seats swap w and h. */
-export const oppRackSize = (n: number) => ({ w: Math.max(OPP_CAP, n) * OPP_PITCH + 6, h: 16 });
+export const oppRackSize = (n: number) => ({ w: Math.max(OPP_ROW, Math.ceil(n / 2)) * OPP_PITCH + 6, h: 24 });
 
 /**
- * An opponent's rack seen from across the table: tile backs standing on a wooden
- * ledge, centred. side "top" has the ledge at the bottom; "left" and "right" are
- * turned so the ledge faces the middle of the table.
+ * An opponent's ıstaka seen from across the table: a small two-tier wooden board
+ * with their tiles standing face down on both shelves, centred. side "top" has
+ * the front at the bottom; "left" and "right" are turned so the front faces the
+ * middle of the table.
  */
 export function oppRackKey(scene: Phaser.Scene, n: number, side: "top" | "left" | "right", wood: RackWood = CLASSIC_WOOD): string {
-  const key = `opp-rack-${n}-${side}-${wood.join("")}`;
+  const key = `opp-rack2-${n}-${side}-${wood.join("")}`;
   if (scene.textures.exists(key)) return key;
   const { w, h } = oppRackSize(n);
   const [flat, fctx] = canvas(w, h);
-  const x0 = 3 + ((Math.max(OPP_CAP, n) - n) * OPP_PITCH) / 2;
-  for (let i = 0; i < n; i++) {
-    const x = x0 + i * OPP_PITCH;
-    rect(fctx, PAL.ink, x, 0, OPP_PITCH, 12);
-    rect(fctx, PAL.backTeal, x + 1, 1, OPP_PITCH - 2, 10);
-    rect(fctx, PAL.backTealHi, x + 1, 1, OPP_PITCH - 2, 1);
-    rect(fctx, PAL.backTealHi, x + 2, 4, 1, 1);
-    rect(fctx, PAL.backTealHi, x + 3, 7, 1, 1);
-  }
-  // Ledge in front of the tiles.
   const [hi, base, shade, deep] = wood;
-  rect(fctx, PAL.ink, 0, 10, w, 6);
-  rect(fctx, PAL.ink, 1, 9, w - 2, 1);
-  rect(fctx, hi, 1, 10, w - 2, 1);
-  rect(fctx, base, 1, 11, w - 2, 2);
-  rect(fctx, shade, 1, 13, w - 2, 1);
-  rect(fctx, deep, 1, 14, w - 2, 1);
-  for (let gx = 8; gx < w - 12; gx += 23) rect(fctx, shade, gx, 11, 7, 1);
+  // Board.
+  rect(fctx, PAL.ink, 1, 0, w - 2, h);
+  rect(fctx, PAL.ink, 0, 1, w, h - 2);
+  rect(fctx, base, 1, 1, w - 2, h - 2);
+  rect(fctx, hi, 2, 1, w - 4, 1);
+  rect(fctx, deep, 1, h - 2, w - 2, 1);
+  for (let gx = 6; gx < w - 10; gx += 19) rect(fctx, shade, gx, 4 + ((gx / 19) % 2) * 9, 6, 1);
+  // Two shelves, each with a row of tiles standing on its ledge.
+  const rows = [Math.ceil(n / 2), Math.floor(n / 2)];
+  rows.forEach((count, r) => {
+    const top = 2 + r * 10;
+    const x0 = 3 + ((Math.max(OPP_ROW, Math.ceil(n / 2)) - count) * OPP_PITCH) / 2;
+    for (let i = 0; i < count; i++) {
+      const x = x0 + i * OPP_PITCH;
+      rect(fctx, PAL.ink, x, top, OPP_PITCH, 8);
+      rect(fctx, PAL.backTeal, x + 1, top + 1, OPP_PITCH - 2, 6);
+      rect(fctx, PAL.backTealHi, x + 1, top + 1, OPP_PITCH - 2, 1);
+      rect(fctx, PAL.backTealHi, x + 2, top + 4, 1, 1);
+    }
+    // Ledge in front of the row.
+    rect(fctx, PAL.ink, 1, top + 7, w - 2, 1);
+    rect(fctx, hi, 1, top + 8, w - 2, 1);
+    rect(fctx, shade, 1, top + 9, w - 2, 1);
+  });
   if (side === "top") {
     scene.textures.addCanvas(key, flat);
     return key;
@@ -260,6 +268,24 @@ export function oppRackKey(scene: Phaser.Scene, n: number, side: "top" | "left" 
   if (side === "left") ctx.setTransform(0, -1, 1, 0, 0, w);
   else ctx.setTransform(0, 1, -1, 0, h, 0);
   ctx.drawImage(flat, 0, 0);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
+/** A stack of n face-down tiles (1-5) on the table, seen from above at a slight angle. */
+export function stackKey(scene: Phaser.Scene, n: number): string {
+  const key = `stack-${n}`;
+  if (scene.textures.exists(key)) return key;
+  const w = 10;
+  const h = 12 + (n - 1) * 2;
+  const [cv, ctx] = canvas(w, h);
+  // Lower tiles show as edges under the top one.
+  rect(ctx, PAL.ink, 0, 0, w, h);
+  for (let i = 0; i < n - 1; i++) rect(ctx, PAL.ivory, 1, 12 + i * 2, w - 2, 1);
+  rect(ctx, PAL.backTeal, 1, 1, w - 2, 10);
+  rect(ctx, PAL.backTealHi, 1, 1, w - 2, 1);
+  rect(ctx, PAL.backTealShade, 1, 10, w - 2, 1);
+  for (let yy = 3; yy < 10; yy += 3) for (let xx = 3; xx < 8; xx += 3) rect(ctx, PAL.backTealHi, xx, yy, 1, 1);
   scene.textures.addCanvas(key, cv);
   return key;
 }

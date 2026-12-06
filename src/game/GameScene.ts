@@ -11,7 +11,7 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 
 const SLOTS = 15;
@@ -22,7 +22,7 @@ let RACK_Y = 382;
 const SLOT_X0 = RACK_X + 6;
 const SLOT_DX = 18;
 let ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-let TABLE = { x: 22, y: 108, w: 244, h: 132 };
+let TABLE = { x: 42, y: 132, w: 204, h: 108 };
 
 /**
  * Screen positions by seat relative to you (0 = you, then counter-clockwise).
@@ -34,9 +34,9 @@ let TABLE = { x: 22, y: 108, w: 244, h: 132 };
 const seats = (top: number, dy: number) =>
   [
     { badge: [144, 372 + dy], discard: [204, 340 + dy], rack: null },
-    { badge: [254, 300 + dy], discard: [204, 260 + dy], rack: { x: 278, y: 197 + dy, side: "right" } },
+    { badge: [254, 300 + dy], discard: [204, 260 + dy], rack: { x: 275, y: 197 + dy, side: "right" } },
     { badge: [144, 60 + top], discard: [84, 260 + dy], rack: { x: 144, y: 97 + top, side: "top" } },
-    { badge: [34, 300 + dy], discard: [84, 340 + dy], rack: { x: 10, y: 197 + dy, side: "left" } },
+    { badge: [34, 300 + dy], discard: [84, 340 + dy], rack: { x: 13, y: 197 + dy, side: "left" } },
   ] as const;
 let SEAT = seats(0, 0);
 const BADGE_W = 66;
@@ -47,6 +47,21 @@ let MID_Y = 300;
 /** Pile, indicator and discards are drawn larger than rack tiles. */
 const BIG = 1.5;
 const bigScale = () => BIG * tileScale();
+
+/** All 106 tiles but the indicator start in 21 stacks of 5, laid out round the table. */
+const STACK_TILES = 105;
+const STACKS = 21;
+/** Stacks per seat, from the dealer round the table. */
+const STACKS_PER_SEAT = [6, 5, 5, 5];
+
+/** Where stack k of a seat's stacks sits, by seat relative to you: in front of their rack. */
+function stackPos(d: number, k: number, count: number): [number, number] {
+  const off = k - (count - 1) / 2;
+  if (d === 0) return [144 + off * 12, 368 + DY];
+  if (d === 2) return [144 - off * 12, 121 + TOP];
+  if (d === 3) return [34, 197 + DY - off * 21];
+  return [254, 197 + DY + off * 21];
+}
 let DY = 0;
 /** Top-anchored positions sit below the notch. */
 let TOP = 0;
@@ -78,6 +93,10 @@ export class GameScene extends Phaser.Scene {
   private oppRacks = new Map<number, Phaser.GameObjects.Image>();
   /** Opponent tile counts from the last render, to bump a rack when it changes. */
   private lastCounts: number[] = [];
+  /** Stack images by index (0 = dealt first), redrawn on every render. */
+  private stackImgs: Phaser.GameObjects.Image[] = [];
+  /** Tiles taken from the stacks so far while dealing. */
+  private dealTaken = 0;
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -94,7 +113,7 @@ export class GameScene extends Phaser.Scene {
     ROW_Y = [RACK_Y + 6, RACK_Y + 33];
     MID_Y = 300 + DY;
     SEAT = seats(TOP, DY);
-    TABLE = { x: 22, y: 108 + TOP, w: 244, h: 132 + EXTRA_H };
+    TABLE = { x: 42, y: 132 + TOP, w: 204, h: 108 + EXTRA_H };
     this.ctl = data.controller ?? new LocalController(data.mode);
     this.slots = Array(SLOTS * ROWS).fill(null);
     this.sprites.clear();
@@ -432,6 +451,13 @@ export class GameScene extends Phaser.Scene {
     add(makeLabel(this, 70, 18 + TOP, `Round ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
     add(makeLabel(this, 282, 18 + TOP, `${this.classic ? "Points" : "Score"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
 
+    this.stackImgs = [];
+    for (let i = 0; i < STACKS; i++) {
+      const [x, y] = this.stackPoint(i);
+      this.stackImgs.push(add(this.add.image(x, y, "__DEFAULT").setVisible(false)));
+    }
+    this.refreshStacks(Math.max(0, STACK_TILES - v.pileCount));
+
     this.oppRacks.clear();
     for (let p = 0; p < PLAYERS; p++) {
       const rack = SEAT[this.rel(p)]!.rack;
@@ -523,6 +549,25 @@ export class GameScene extends Phaser.Scene {
     this.updateOpenButton();
   }
 
+  /** Which seat stack i belongs to, and where it sits. */
+  private stackPoint(i: number): [number, number] {
+    let k = i;
+    let n = 0;
+    while (k >= STACKS_PER_SEAT[n]!) k -= STACKS_PER_SEAT[n++]!;
+    const seat = (this.v.dealer + n) % PLAYERS;
+    return stackPos(this.rel(seat), k, STACKS_PER_SEAT[n]!);
+  }
+
+  /** Show the stacks with `taken` tiles already gone, taken from stack 0 onwards. */
+  private refreshStacks(taken: number) {
+    this.stackImgs.forEach((img, i) => {
+      if (!img.active) return;
+      const n = Phaser.Math.Clamp(5 * (i + 1) - taken, 0, 5);
+      if (n > 0) img.setTexture(stackKey(this, n)).setVisible(true);
+      else img.setVisible(false);
+    });
+  }
+
   /** A small nudge on an opponent's rack when they draw (towards them) or play (towards the table). */
   private bumpRack(img: Phaser.GameObjects.Image, side: "top" | "left" | "right", grew: boolean) {
     const out = grew ? -1 : 1; // +1 = towards the middle of the table
@@ -593,21 +638,32 @@ export class GameScene extends Phaser.Scene {
     const WAVE = 300;
     const step = (DEAL_MS - FLY - FLIP - WAVE - 120) / stacks.length;
     let next = 0;
+    // Every tile comes off the table stacks in order, starting with the dealer's.
+    this.dealTaken = 0;
+    this.refreshStacks(0);
+    let g = 0;
     stacks.forEach(({ p, n }, k) => {
       const at = k * step;
       for (let j = 0; j < n; j++) {
         const delay = at + j * 22;
+        const [sx, sy] = this.stackPoint(Math.min(STACKS - 1, Math.floor(g / 5)));
+        const taken = ++g;
+        this.time.delayedCall(delay, () => {
+          this.dealTaken = Math.max(this.dealTaken, taken);
+          this.refreshStacks(this.dealTaken);
+        });
         if (p === v.seat) {
           const m = mine[next++];
           if (!m) continue;
           const [x, y] = m.pos;
+          m.s.setPosition(sx - TILE_W / 2, sy - TILE_H / 2);
           this.tweens.add({
             targets: m.s, x, y, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => m.s.setVisible(true).setDepth(20 + next),
           });
         } else {
           const rack = SEAT[this.rel(p)]!.rack!;
-          const t = this.add.image(PILE_X, MID_Y, "tile-back").setScale(bigScale()).setDepth(30).setVisible(false);
+          const t = this.add.image(sx, sy, "tile-back").setScale(0.6 * tileScale()).setDepth(30).setVisible(false);
           const turn = rack.side === "top" ? 0 : 90;
           this.tweens.add({
             targets: t, x: rack.x, y: rack.y, scale: 0.45 * tileScale(), angle: turn + (j - 1) * 10, delay, duration: FLY, ease: "Cubic.out",
