@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEAL_MS, type ServerMsg } from "../src/net/protocol";
+import { DEAL_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
 /** Manual clock so tests can fast-forward bot turns and timeouts. */
@@ -230,5 +230,74 @@ describe("profiles, shop and gifts", () => {
     const p = lobby.store.get("aaaaaaaaaaaaaaaa");
     expect(p.rounds).toBeGreaterThanOrEqual(1);
     expect(p.xp).toBeGreaterThanOrEqual(10);
+  });
+
+  describe("quick match", () => {
+    const tok = (c: string) => c.repeat(16);
+
+    it("seats players together, then fills the rest with bots after the wait", () => {
+      const timers = new FakeTimers();
+      const lobby = new Lobby(timers);
+      const a = client(lobby, tok("a"), "A");
+      a.send({ t: "quick" });
+      const r = a.last("room")!;
+      expect(r.quick).toBe(true);
+      expect(r.startsIn).toBe(QUICK_WAIT_MS);
+      timers.advance(3_000);
+      const b = client(lobby, tok("b"), "B");
+      b.send({ t: "quick" });
+      expect(b.last("room")!.code).toBe(r.code);
+      expect(b.last("room")!.startsIn).toBe(QUICK_WAIT_MS - 3_000);
+      // Private rooms are never handed out by quick match.
+      const c = client(lobby, tok("c"), "C");
+      c.send({ t: "create" });
+      expect(c.last("room")!.quick).toBe(false);
+      expect(lobby.rooms.size).toBe(2);
+      timers.advance(QUICK_WAIT_MS - 3_001);
+      expect(a.last("state")).toBeUndefined();
+      timers.advance(1);
+      const view = a.last("state")!.view;
+      expect(view.bots).toEqual([false, false, true, true]);
+      expect(b.last("room")!.startsIn).toBeNull();
+      // A started table takes nobody new: the next player gets a fresh one.
+      const d = client(lobby, tok("d"), "D");
+      d.send({ t: "quick" });
+      expect(d.last("room")!.code).not.toBe(r.code);
+    });
+
+    it("starts at once when four players are seated", () => {
+      const timers = new FakeTimers();
+      const lobby = new Lobby(timers);
+      const cs = ["a", "b", "c", "d"].map((x) => client(lobby, tok(x), x));
+      cs.forEach((c) => c.send({ t: "quick" }));
+      expect(lobby.rooms.size).toBe(1);
+      expect(cs[0]!.last("state")!.view.bots).toEqual([false, false, false, false]);
+    });
+
+    it("gives a late joiner a few seconds, and lets the first player start early", () => {
+      const timers = new FakeTimers();
+      const lobby = new Lobby(timers);
+      const a = client(lobby, tok("a"), "A");
+      a.send({ t: "quick" });
+      timers.advance(QUICK_WAIT_MS - 1_000);
+      const b = client(lobby, tok("b"), "B");
+      b.send({ t: "quick" });
+      expect(b.last("room")!.startsIn).toBe(QUICK_MIN_WAIT_MS);
+      b.send({ t: "start" });
+      expect(b.last("error")!.msg).toMatch(/host/);
+      a.send({ t: "start" });
+      expect(a.last("state")).toBeDefined();
+    });
+
+    it("closes an abandoned table", () => {
+      const timers = new FakeTimers();
+      const lobby = new Lobby(timers);
+      const a = client(lobby, tok("a"), "A");
+      a.send({ t: "quick" });
+      a.send({ t: "leave" });
+      expect(lobby.rooms.size).toBe(0);
+      timers.advance(QUICK_WAIT_MS * 2);
+      expect(a.last("state")).toBeUndefined();
+    });
   });
 });
