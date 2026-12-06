@@ -1,16 +1,19 @@
 import Phaser from "phaser";
 import { drawLogo } from "./logo";
-import { PLAYABLE_MODES } from "../core/match";
+import { type GameMode, PLAYABLE_MODES } from "../core/match";
 import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
 import { type HtmlText, htmlButton, htmlText } from "./html";
+import { endPausedGame, hasPausedGame, takePausedGame } from "./session";
+import { saveSettings, settings } from "./settings";
 import { centerOnTallScreens, topY, fitCamera } from "./ui";
 
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
   private msg: HtmlText | null = null;
+  private msgY = 440;
 
   constructor() {
     super("menu");
@@ -25,12 +28,23 @@ export class MenuScene extends Phaser.Scene {
     htmlText(this, GAME_W / 2, 216, "Single player", { size: 10, color: PAL.hint });
     // One button per playable mode; with only classic it is a plain "Play vs bots".
     const label = (m: string) => (PLAYABLE_MODES.length === 1 ? "Play vs bots" : m === "classic" ? "Classic vs bots" : "Okey 101 vs bots");
-    PLAYABLE_MODES.forEach((mode, i) => this.button(GAME_W / 2, 240 + i * 40, 220, label(mode), () => this.scene.start("game", { mode })));
-    const dy = (PLAYABLE_MODES.length - 2) * 40;
+    // A game left for the menu comes first; everything below moves down to make room.
+    const paused = hasPausedGame() ? 40 : 0;
+    if (paused) {
+      this.button(GAME_W / 2, 240, 220, "Continue game", () => {
+        const p = takePausedGame();
+        if (p) this.scene.start("game", { controller: p.controller, resume: p.resume });
+      });
+    }
+    PLAYABLE_MODES.forEach((mode, i) => this.button(GAME_W / 2, 240 + paused + i * 40, 220, label(mode), () => this.newGame(mode)));
+    const dy = (PLAYABLE_MODES.length - 2) * 40 + paused;
+    this.msgY = 480 + dy;
     htmlText(this, GAME_W / 2, 320 + dy, "Multiplayer", { size: 10, color: PAL.hint });
-    this.button(GAME_W / 2, 344 + dy, 220, "Play online", () => this.scene.start("lobby"));
+    this.button(GAME_W / 2, 344 + dy, 220, "Play online", () => (endPausedGame(), this.scene.start("lobby")));
     this.button(GAME_W / 2 - 56, 400 + dy, 106, "Shop", () => this.scene.start("shop"));
     this.button(GAME_W / 2 + 56, 400 + dy, 106, "Daily +50", () => account.daily());
+    this.toggle(GAME_W / 2 - 56, 456 + dy, "Sound", "sound");
+    this.toggle(GAME_W / 2 + 56, 456 + dy, "Retro screen", "crt");
     htmlText(this, GAME_W / 2, 496, `v${__APP_VERSION__}`, { size: 8, color: PAL.hint, weight: 700, shadow: false });
 
     this.drawHeader();
@@ -60,13 +74,27 @@ export class MenuScene extends Phaser.Scene {
     }));
   }
 
+  private newGame(mode: GameMode) {
+    endPausedGame();
+    this.scene.start("game", { mode });
+  }
+
   private button(x: number, y: number, w: number, label: string, onTap: () => void) {
     htmlButton(this, x, y, w, label, onTap);
   }
 
+  /** A small on/off switch for a device setting; restarts the menu so the change shows. */
+  private toggle(x: number, y: number, label: string, key: "sound" | "crt") {
+    const on = settings[key];
+    htmlButton(this, x, y, 106, `${label}: ${on ? "on" : "off"}`, () => {
+      saveSettings({ [key]: !on });
+      this.scene.restart();
+    });
+  }
+
   private say(s: string, color: string) {
     this.msg?.destroy();
-    this.msg = htmlText(this, GAME_W / 2, 440, s, { size: 10, color });
+    this.msg = htmlText(this, GAME_W / 2, this.msgY, s, { size: 10, color });
     this.time.delayedCall(2500, () => this.msg?.destroy());
   }
 }

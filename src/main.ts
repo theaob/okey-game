@@ -4,6 +4,7 @@ import { GameScene } from "./game/GameScene";
 import { LobbyScene } from "./game/LobbyScene";
 import { MenuScene } from "./game/MenuScene";
 import { ShopScene } from "./game/ShopScene";
+import { installJuice } from "./game/juice";
 import { loadFonts } from "./game/fonts";
 import { GAME_H, GAME_W, ZOOM, fitWorld, initTextRes } from "./game/textures";
 import { watchScreen } from "./game/screen";
@@ -31,6 +32,8 @@ async function boot() {
     input: { activePointers: 2 },
     scene: [BootScene, MenuScene, LobbyScene, ShopScene, GameScene],
   });
+
+  installJuice(game);
 
   // Handle for automated UI tests.
   (window as unknown as { __okey: Phaser.Game }).__okey = game;
