@@ -26,7 +26,7 @@ export class LocalController implements Controller {
   onError: (msg: string) => void = () => {};
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private names = ["YOU", "BOT 1", "BOT 2", "BOT 3"];
+  private names = ["You", "Bot 1", "Bot 2", "Bot 3"];
   /** Bots wait for the dealing animation to finish. */
   private dealUntil = 0;
 

@@ -16,16 +16,16 @@ export interface CosmeticItem {
 }
 
 export const COSMETICS: CosmeticItem[] = [
-  { id: "tile.classic", kind: "tile", name: "CLASSIC", unlock: {} },
-  { id: "tile.mint", kind: "tile", name: "MINT", unlock: { level: 3 } },
-  { id: "tile.night", kind: "tile", name: "NIGHT", unlock: { level: 6 } },
-  { id: "tile.sakura", kind: "tile", name: "SAKURA", unlock: { coins: 300 } },
-  { id: "tile.gold", kind: "tile", name: "GOLD", unlock: { coins: 1500 } },
-  { id: "table.green", kind: "table", name: "GREEN FELT", unlock: {} },
-  { id: "table.navy", kind: "table", name: "NAVY FELT", unlock: { level: 2 } },
-  { id: "table.crimson", kind: "table", name: "CRIMSON", unlock: { wins: 10 } },
-  { id: "table.violet", kind: "table", name: "VIOLET", unlock: { coins: 400 } },
-  { id: "table.walnut", kind: "table", name: "WALNUT", unlock: { coins: 1000 } },
+  { id: "tile.classic", kind: "tile", name: "Classic", unlock: {} },
+  { id: "tile.mint", kind: "tile", name: "Mint", unlock: { level: 3 } },
+  { id: "tile.night", kind: "tile", name: "Night", unlock: { level: 6 } },
+  { id: "tile.sakura", kind: "tile", name: "Sakura", unlock: { coins: 300 } },
+  { id: "tile.gold", kind: "tile", name: "Gold", unlock: { coins: 1500 } },
+  { id: "table.green", kind: "table", name: "Green felt", unlock: {} },
+  { id: "table.navy", kind: "table", name: "Navy felt", unlock: { level: 2 } },
+  { id: "table.crimson", kind: "table", name: "Crimson", unlock: { wins: 10 } },
+  { id: "table.violet", kind: "table", name: "Violet", unlock: { coins: 400 } },
+  { id: "table.walnut", kind: "table", name: "Walnut", unlock: { coins: 1000 } },
 ];
 
 export interface Gift {
@@ -35,10 +35,10 @@ export interface Gift {
 }
 
 export const GIFTS: Gift[] = [
-  { id: "tea", name: "TEA", price: 10 },
-  { id: "simit", name: "SIMIT", price: 25 },
-  { id: "rose", name: "ROSE", price: 60 },
-  { id: "trophy", name: "TROPHY", price: 250 },
+  { id: "tea", name: "Tea", price: 10 },
+  { id: "simit", name: "Simit", price: 25 },
+  { id: "rose", name: "Rose", price: 60 },
+  { id: "trophy", name: "Trophy", price: 250 },
 ];
 
 /** Google Play one-time consumable products. Prices are set in the Play Console. */

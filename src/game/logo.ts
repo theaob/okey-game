@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { PAL, hex } from "./palette";
-import { UI_FONT } from "./html";
+import { UI_FONT, fontWeight } from "./fonts";
 import { GAME_W, tileKey } from "./textures";
 
 /** Full game name. The Android launcher label stays a short "Okey" (strings.xml). */
@@ -288,7 +288,7 @@ function injectCss() {
       .map(([a, b]) => `${a! * w}em ${b! * w}em 0 ${ink}`).join(",");
   const css = `
 .aob-logo { position: fixed; z-index: 5; pointer-events: none; user-select: none; transform: translate(-50%, -50%);
-  font-family: ${UI_FONT}; font-weight: 900; line-height: 1; display: flex; flex-direction: column; align-items: center; }
+  font-family: ${UI_FONT}; font-weight: ${fontWeight(900)}; line-height: 1; display: flex; flex-direction: column; align-items: center; }
 .aob-ribbon { font-size: 13em; color: ${PAL.ivoryHi}; padding: 0.22em 1.05em 0.3em; letter-spacing: 0.02em; white-space: nowrap;
   background: linear-gradient(180deg, ${PAL.btnHi} 0 22%, ${PAL.btn} 22% 72%, ${PAL.btnShade} 72%);
   clip-path: polygon(0 0, 100% 0, calc(100% - 0.55em) 50%, 100% 100%, 0 100%, 0.55em 50%);
