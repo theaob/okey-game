@@ -55,7 +55,8 @@ class CrtNode extends Phaser.Renderer.WebGL.RenderNodes.BaseFilterShader {
     const cam = controller.camera;
     pm.setUniform("uTime", controller.time);
     pm.setUniform("uLines", cam.height / cam.zoom);
-    pm.setUniform("uTexel", [1 / ctx.width, 1 / ctx.height]);
+    // Fringe measured in game pixels, so it looks the same at any resolution.
+    pm.setUniform("uTexel", [cam.zoom / ctx.width, cam.zoom / ctx.height]);
   }
 }
 

@@ -1,11 +1,13 @@
 import Phaser from "phaser";
 import { PAL, TILE_INK } from "./palette";
-import { drawBigNumber, drawText, textWidth } from "./pixelfont";
+import { UI_FONT, fontWeight, tileFont } from "./fonts";
 
 export const TILE_W = 16;
 export const TILE_H = 22;
 export const MINI_W = 14;
 export const MINI_H = 19;
+/** Tile textures are drawn at TEXT_RES; show them at this scale. */
+export const tileScale = () => 1 / TEXT_RES;
 export const GAME_W = 288;
 /** Design height; the real height grows with taller phones (see fitGameHeight). */
 export const BASE_H = 512;
@@ -15,6 +17,18 @@ export let EXTRA_H = 0;
 /** Screen insets (notch, gesture bar) in game pixels. The felt is drawn under them; UI stays clear. */
 export let SAFE_TOP = 0;
 export let SAFE_BOTTOM = 0;
+
+/**
+ * The canvas is rendered at the phone's real pixel resolution: cameras zoom the 288-wide
+ * pixel-art world by ZOOM, so art stays chunky while text can be drawn crisp at TEXT_RES.
+ */
+export let ZOOM = 1;
+export let TEXT_RES = 1;
+export function setRenderScale(cssW: number): number {
+  ZOOM = Math.min(5, Math.max(1, (cssW * (window.devicePixelRatio || 1)) / GAME_W));
+  TEXT_RES = Math.ceil(ZOOM);
+  return ZOOM;
+}
 
 /** Safe-area insets in CSS px, as the WebView reports them. */
 function cssInsets(): { top: number; bottom: number } {
@@ -121,31 +135,47 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
     const thick = mini ? 3 : 4;
     const faces: [number, number, boolean][] = [[0, 0, true]];
     for (let c = 0; c < 4; c++) for (let v = 1; v <= 13; v++) faces.push([c, v, false]);
+    const R = TEXT_RES;
     for (const [c, v, joker] of faces) {
       const [cv, ctx] = canvas(w + 1, h + 1);
       rect(ctx, "rgba(27,20,36,0.35)", 2, 2, w - 1, h - 1); // drop shadow
       celBlock(ctx, 0, 0, w, h, hi, base, shade, deep, thick);
       const faceH = h - thick;
+      let paintNumber: ((hc: CanvasRenderingContext2D) => void) | null = null;
       if (joker) {
         star(ctx, Math.floor(w / 2), Math.floor(faceH / 2), PAL.gold, PAL.goldShade);
       } else {
         const [ink, inkShade] = def.ink?.[c] ?? TILE_INK[c]!;
         const s = String(v);
-        if (mini) {
-          // Same bold digits as the rack, without the pip, so table melds stay readable.
-          const x = Math.floor((w - (s.length * 6 - 1)) / 2);
-          drawBigNumber(ctx, v, x, 4, inkShade);
-          drawBigNumber(ctx, v, x, 3, ink);
-        } else {
-          const tw = s.length * 6 - 1;
-          const x = Math.floor((w - tw) / 2);
-          drawBigNumber(ctx, v, x, 4, inkShade);
-          drawBigNumber(ctx, v, x, 3, ink);
+        if (!mini) {
           rect(ctx, inkShade, 6, 15, 4, 2);
           rect(ctx, ink, 6, 14, 4, 2);
         }
+        // Smooth number drawn at full resolution over the upscaled pixel body.
+        paintNumber = (hc) => {
+          const px = mini ? 12 : 12.5;
+          hc.font = tileFont(px * R);
+          hc.textAlign = "center";
+          hc.textBaseline = "alphabetic";
+          const maxW = (w - 3) * R;
+          const tw = hc.measureText(s).width;
+          const sx = tw > maxW ? maxW / tw : 1; // squeeze two digits to fit
+          const cx = (w / 2) * R;
+          const base = (mini ? 12.5 : 11.5) * R;
+          hc.save();
+          hc.translate(cx, base);
+          hc.scale(sx, 1);
+          hc.fillStyle = inkShade;
+          hc.fillText(s, 0, R * 0.8);
+          hc.fillStyle = ink;
+          hc.fillText(s, 0, 0);
+          hc.restore();
+        };
       }
-      tex.addCanvas(tileKey(c, v, joker, mini, skin), cv);
+      const [big, bctx] = canvas((w + 1) * R, (h + 1) * R);
+      bctx.drawImage(cv, 0, 0, (w + 1) * R, (h + 1) * R);
+      paintNumber?.(bctx);
+      addHiRes(scene, tileKey(c, v, joker, mini, skin), big);
     }
   }
 }
@@ -191,7 +221,7 @@ export function buildTextures(scene: Phaser.Scene) {
     rect(ctx, "rgba(27,20,36,0.35)", 2, 2, TILE_W - 1, TILE_H - 1);
     celBlock(ctx, 0, 0, TILE_W, TILE_H, PAL.backTealHi, PAL.backTeal, PAL.backTealShade, PAL.ink, 4);
     for (let yy = 4; yy < 15; yy += 3) for (let xx = 4; xx < 13; xx += 3) rect(ctx, PAL.backTealHi, xx, yy, 1, 1);
-    tex.addCanvas("tile-back", cv);
+    addHiRes(scene, "tile-back", upscale(cv));
   }
 
   // Okey marker (small gold corner star).
@@ -238,36 +268,84 @@ export function buildTextures(scene: Phaser.Scene) {
   }
 }
 
-let labelSeq = 0;
-/** A pixel-text image; returns its texture key. */
+/** Font size in game pixels for a text "scale" (2 = normal, 1 = small, 3+ = big). */
+export const fontSize = (scale: number) => (scale <= 1 ? 9 : scale === 2 ? 12 : 6 * scale);
+
+function fontCss(scale: number, res: number, weight = 800): string {
+  return `${fontWeight(weight)} ${fontSize(scale) * res}px ${UI_FONT}`;
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+/** Width of a label in game pixels. */
+export function labelWidth(s: string, scale = 2): number {
+  measureCtx ??= document.createElement("canvas").getContext("2d")!;
+  measureCtx.font = fontCss(scale, 1);
+  return Math.ceil(measureCtx.measureText(s).width) + 2;
+}
+
+/** Draw smooth text centered on (cx, cy) with an ink outline; coordinates in canvas pixels. */
+function paintText(ctx: CanvasRenderingContext2D, s: string, cx: number, cy: number, color: string, scale: number, res: number, outline?: string) {
+  ctx.save();
+  ctx.font = fontCss(scale, res);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  if (outline) {
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = Math.max(2, (scale >= 2 ? 2.4 : 2) * res);
+    ctx.strokeText(s, cx, cy + res * 0.6);
+    ctx.strokeText(s, cx, cy);
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(s, cx, cy);
+  ctx.restore();
+}
+
+/** Nearest-neighbour upscale of a 1x pixel canvas to TEXT_RES. */
+function upscale(src: HTMLCanvasElement): HTMLCanvasElement {
+  const [cv, ctx] = canvas(src.width * TEXT_RES, src.height * TEXT_RES);
+  ctx.drawImage(src, 0, 0, cv.width, cv.height);
+  return cv;
+}
+
+/** Upload a hi-res canvas as a smooth (linear filtered) texture. */
+function addHiRes(scene: Phaser.Scene, key: string, cv: HTMLCanvasElement) {
+  scene.textures.addCanvas(key, cv)?.setFilter(Phaser.Textures.FilterMode.LINEAR);
+}
+
+/** A text image texture, drawn at TEXT_RES; show it with setScale(1 / TEXT_RES). Returns its key. */
 export function labelTexture(scene: Phaser.Scene, s: string, color: string = PAL.white, scale = 2, outline: string | null = PAL.ink): string {
-  const key = `lbl-${s}-${color}-${scale}-${outline}`;
+  const key = `lbl-${s}-${color}-${scale}-${outline}-${TEXT_RES}`;
   if (scene.textures.exists(key)) return key;
-  const pad = outline ? 1 : 0;
-  const [cv, ctx] = canvas(Math.max(1, textWidth(s, scale) + pad * 2), 5 * scale + pad * 2);
-  drawText(ctx, s, pad, pad, color, scale, outline ?? undefined);
-  scene.textures.addCanvas(key, cv);
-  labelSeq++;
+  const R = TEXT_RES;
+  const pad = 2;
+  const w = labelWidth(s, scale) + pad * 2;
+  const h = Math.ceil(fontSize(scale) * 1.3) + pad * 2;
+  const [cv, ctx] = canvas(w * R, h * R);
+  if (s.trim()) paintText(ctx, s, (w * R) / 2, (h * R) / 2, color, scale, R, outline ?? undefined);
+  addHiRes(scene, key, cv);
   return key;
 }
 
-/** A cel-shaded button texture; returns its key. */
+/** A cel-shaded button texture, drawn at TEXT_RES (show with setScale(1 / TEXT_RES)); returns its key. */
 export const BUTTON_H = 30;
 
 export function buttonTexture(scene: Phaser.Scene, label: string, w: number, enabled: boolean, scale = 2): string {
   // Shrink text that would not fit rather than overflow the button.
-  if (scale > 1 && textWidth(label, scale) > w - 8) scale = 1;
-  const key = `btn-${label}-${w}-${enabled}-${scale}`;
+  while (scale > 1 && labelWidth(label, scale) > w - 10) scale--;
+  const key = `btn-${label}-${w}-${enabled}-${scale}-${TEXT_RES}`;
   if (scene.textures.exists(key)) return key;
   const h = BUTTON_H;
   const thick = 4;
-  const [cv, ctx] = canvas(w, h);
-  if (enabled) celBlock(ctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, thick);
-  else celBlock(ctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, thick);
-  const tw = textWidth(label, scale);
-  const y = Math.floor((h - thick - 5 * scale) / 2);
-  drawText(ctx, label, Math.floor((w - tw) / 2), y, enabled ? PAL.white : PAL.btnOffText, scale, PAL.ink);
-  scene.textures.addCanvas(key, cv);
+  const R = TEXT_RES;
+  // Pixel-art block at 1x, scaled up without smoothing so it stays chunky.
+  const [px, pctx] = canvas(w, h);
+  if (enabled) celBlock(pctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, thick);
+  else celBlock(pctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, thick);
+  const [cv, ctx] = canvas(w * R, h * R);
+  ctx.drawImage(px, 0, 0, w * R, h * R);
+  if (label) paintText(ctx, label, (w * R) / 2, ((h - thick) * R) / 2 + R * 0.5, enabled ? PAL.white : PAL.btnOffText, scale, R, PAL.ink);
+  addHiRes(scene, key, cv);
   return key;
 }
 

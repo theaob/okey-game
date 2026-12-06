@@ -1,11 +1,9 @@
 import Phaser from "phaser";
-import "@fontsource/nunito/700.css";
-import "@fontsource/nunito/900.css";
 import { GAME_W } from "./textures";
 import { makeButton } from "./ui";
 
-/** Clean, readable UI font for menus (bundled, OFL licensed). */
-export const UI_FONT = "Nunito, system-ui, sans-serif";
+import { UI_FONT, fontWeight } from "./fonts";
+export { UI_FONT };
 
 export type HtmlTextStyle = {
   /** Size in game pixels; scaled to the screen like everything else. */
@@ -37,7 +35,7 @@ export function htmlText(scene: Phaser.Scene, x: number, y: number, s: string, s
   el.textContent = s;
   Object.assign(el.style, {
     position: "fixed", pointerEvents: "none", userSelect: "none", whiteSpace: "nowrap", lineHeight: "1",
-    fontFamily: UI_FONT, fontWeight: String(weight), color, zIndex: "5", letterSpacing: `${spacing}em`,
+    fontFamily: UI_FONT, fontWeight: String(fontWeight(weight)), color, zIndex: "5", letterSpacing: `${spacing}em`,
     transform: `translate(${-originX * 100}%, -50%)`,
   });
   let yy = y;
@@ -78,18 +76,13 @@ export function htmlText(scene: Phaser.Scene, x: number, y: number, s: string, s
 
 export type HtmlButton = { setLabel(l: string): void; destroy(): void };
 
-/** Cel-shaded pixel button with clean Nunito text on top. */
+/** Cel-shaded button with UI-font text (now drawn crisp in the canvas itself). */
 export function htmlButton(
-  scene: Phaser.Scene, x: number, y: number, w: number, label: string, onTap: () => void, enabled = true, color = "#ffffff",
+  scene: Phaser.Scene, x: number, y: number, w: number, label: string, onTap: () => void, enabled = true,
 ): HtmlButton {
-  const img = makeButton(scene, x, y, w, "", onTap, enabled);
-  // Button art has a 4px shadow band at the bottom; center text on the face.
-  const t = htmlText(scene, x, y - 2, label, { size: 12, color, weight: 800 });
-  img.on("pointerdown", () => enabled && t.setY(y - 1));
-  img.on("pointerout", () => t.setY(y - 2));
-  img.on("pointerup", () => t.setY(y - 2));
+  const img = makeButton(scene, x, y, w, label, onTap, enabled);
   return {
-    setLabel: (l) => void t.setText(l),
-    destroy: () => (img.destroy(), t.destroy()),
+    setLabel: (l) => img.setLabel(l, enabled),
+    destroy: () => img.destroy(),
   };
 }

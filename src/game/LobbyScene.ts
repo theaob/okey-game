@@ -5,7 +5,8 @@ import { PAL } from "./palette";
 import { account } from "./account";
 import { GAME_W, panelTexture, tableKey } from "./textures";
 import { type HtmlText, UI_FONT, htmlButton, htmlText } from "./html";
-import { centerOnTallScreens, menuOffset, topY } from "./ui";
+import { fontWeight } from "./fonts";
+import { centerOnTallScreens, menuOffset, topY, fitCamera } from "./ui";
 
 /** Nicknames and codes use only what the server and the pixel table font accept. */
 const clean = (s: string, max: number) => s.toUpperCase().replace(/[^A-Z0-9 ]/g, "").replace(/^ +/, "").slice(0, max);
@@ -25,7 +26,7 @@ function domInput(scene: Phaser.Scene, x: number, y: number, w: number, placehol
   el.setAttribute("autocorrect", "off");
   el.setAttribute("enterkeyhint", "go");
   Object.assign(el.style, {
-    position: "fixed", fontFamily: UI_FONT, fontWeight: "800", letterSpacing: "0.12em", textAlign: "center",
+    position: "fixed", fontFamily: UI_FONT, fontWeight: String(fontWeight(800)), letterSpacing: "0.12em", textAlign: "center",
     background: PAL.ivory, color: PAL.ink, border: `3px solid ${PAL.ink}`, borderRadius: "6px",
     boxShadow: `inset 0 -4px 0 ${PAL.ivoryShade}`, outline: "none", padding: "0", margin: "0",
     boxSizing: "border-box", zIndex: "6", caretColor: PAL.btnShade,
@@ -72,6 +73,7 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   create() {
+    fitCamera(this);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
     htmlText(this, GAME_W / 2, 60, "Play online", { size: 24, color: PAL.gold, weight: 900 });
     htmlButton(this, 32, topY(18), 58, "Back", () => this.exit());

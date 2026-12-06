@@ -5,7 +5,7 @@
 import Phaser from "phaser";
 import { addAmbience, applyCrt } from "./fx";
 import { sfx, unlockAudio } from "./sfx";
-import { TILE_W, TILE_H, labelTexture } from "./textures";
+import { TEXT_RES, TILE_W, TILE_H, labelTexture } from "./textures";
 
 type Img = Phaser.GameObjects.Image;
 
@@ -156,8 +156,8 @@ export class TileJuice {
     if (mark) {
       const c = Math.cos(pp.rot);
       const s = Math.sin(pp.rot);
-      const ox = (TILE_W / 2 - 5) * sx;
-      const oy = (-TILE_H / 2 + 1) * sy;
+      const ox = (TILE_W / 2 - 5) * (sx / (sprite.scaleX || 1));
+      const oy = (-TILE_H / 2 + 1) * (sy / (sprite.scaleY || 1));
       mark.setPosition(pp.x + ox * c - oy * s, pp.y + ox * s + oy * c).setRotation(pp.rot).setDepth(vis.depth + 1);
     }
   }
@@ -202,13 +202,14 @@ export function squash(scene: Phaser.Scene, o: Img, amount = 0.3, delay = 0) {
 
 /** A big wobbly number or word that pops, hangs for a beat, then floats off. */
 export function popText(scene: Phaser.Scene, x: number, y: number, text: string, color: string, size = 3, hold = 650) {
+  const k = 1 / TEXT_RES;
   const img = scene.add.image(x, y, labelTexture(scene, text, color, size)).setDepth(400);
   const cam = scene.cameras.main;
   // Keep it on screen.
-  const half = img.width / 2 + 4;
+  const half = (img.width * k) / 2 + 4;
   img.x = Phaser.Math.Clamp(x, cam.worldView.x + half, cam.worldView.right - half);
-  img.setScale(0.2).setRotation(-0.25);
-  scene.tweens.add({ targets: img, scale: 1, duration: 320, ease: "Back.out", easeParams: [3] });
+  img.setScale(0.2 * k).setRotation(-0.25);
+  scene.tweens.add({ targets: img, scale: k, duration: 320, ease: "Back.out", easeParams: [3] });
   scene.tweens.addCounter({
     from: 1,
     to: 0,
@@ -219,7 +220,7 @@ export function popText(scene: Phaser.Scene, x: number, y: number, text: string,
     targets: img,
     y: img.y - 22,
     alpha: 0,
-    scale: 0.8,
+    scale: 0.8 * k,
     delay: hold,
     duration: 380,
     ease: "Quad.in",
@@ -264,10 +265,12 @@ export function juiceButtons(scene: Phaser.Scene) {
   scene.input.on("gameobjectdown", (_p: unknown, obj: Phaser.GameObjects.GameObject) => {
     if (!("setLabel" in obj)) return;
     const img = obj as unknown as Img;
+    const base = (img.getData("baseScale") as number | undefined) ?? img.scaleX;
+    img.setData("baseScale", base);
     scene.tweens.killTweensOf(img);
     sfx.click();
-    img.setScale(1.08, 0.88);
-    scene.tweens.add({ targets: img, scaleX: 1, scaleY: 1, duration: 420, ease: "Elastic.out", easeParams: [1.2, 0.4] });
+    img.setScale(base * 1.08, base * 0.88);
+    scene.tweens.add({ targets: img, scaleX: base, scaleY: base, duration: 420, ease: "Elastic.out", easeParams: [1.2, 0.4] });
   });
 }
 
@@ -281,7 +284,7 @@ export function installJuice(game: Phaser.Game) {
         // Drifting light just above the felt background, wherever there is one.
         const bg = scene.children.list[0];
         if (bg instanceof Phaser.GameObjects.Image && bg.texture.key.startsWith("felt:")) {
-          const amb = addAmbience(scene, bg.width, bg.height);
+          const amb = addAmbience(scene, bg.displayWidth, bg.displayHeight);
           if (amb) scene.children.moveTo(amb.setPosition(bg.x, bg.y), 1);
         }
       });

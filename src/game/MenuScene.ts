@@ -6,7 +6,7 @@ import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
 import { type HtmlText, htmlButton, htmlText } from "./html";
 import { saveSettings, settings } from "./settings";
-import { centerOnTallScreens, topY } from "./ui";
+import { centerOnTallScreens, topY, fitCamera } from "./ui";
 
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
@@ -17,6 +17,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create() {
+    fitCamera(this);
     account.connect();
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
@@ -70,7 +71,7 @@ export class MenuScene extends Phaser.Scene {
     htmlButton(this, x, y, 106, `${label}: ${on ? "on" : "off"}`, () => {
       saveSettings({ [key]: !on });
       this.scene.restart();
-    }, true, on ? PAL.white : PAL.btnOffText);
+    });
   }
 
   private say(s: string, color: string) {
