@@ -1,6 +1,5 @@
 import Phaser from "phaser";
 import { PAL, TILE_INK } from "./palette";
-import { drawBigNumber } from "./pixelfont";
 import { UI_FONT, fontWeight, tileFont } from "./fonts";
 
 export const TILE_W = 16;
@@ -142,48 +141,36 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
       rect(ctx, "rgba(27,20,36,0.35)", 2, 2, w - 1, h - 1); // drop shadow
       celBlock(ctx, 0, 0, w, h, hi, base, shade, deep, thick);
       const faceH = h - thick;
-      const font = tileFont(1);
       let paintNumber: ((hc: CanvasRenderingContext2D) => void) | null = null;
       if (joker) {
         star(ctx, Math.floor(w / 2), Math.floor(faceH / 2), PAL.gold, PAL.goldShade);
       } else {
         const [ink, inkShade] = def.ink?.[c] ?? TILE_INK[c]!;
         const s = String(v);
-        if (!font) {
-          // Pixel digits (the original look).
-          const x = Math.floor((w - (s.length * 6 - 1)) / 2);
-          drawBigNumber(ctx, v, x, 4, inkShade);
-          drawBigNumber(ctx, v, x, 3, ink);
-          if (!mini) {
-            rect(ctx, inkShade, 6, 15, 4, 2);
-            rect(ctx, ink, 6, 14, 4, 2);
-          }
-        } else {
-          if (!mini) {
-            rect(ctx, inkShade, 6, 15, 4, 2);
-            rect(ctx, ink, 6, 14, 4, 2);
-          }
-          // Smooth number drawn at full resolution over the upscaled pixel body.
-          paintNumber = (hc) => {
-            const px = mini ? 12 : 12.5;
-            hc.font = tileFont(px * R)!;
-            hc.textAlign = "center";
-            hc.textBaseline = "alphabetic";
-            const maxW = (w - 3) * R;
-            const tw = hc.measureText(s).width;
-            const sx = tw > maxW ? maxW / tw : 1; // squeeze two digits to fit
-            const cx = (w / 2) * R;
-            const base = (mini ? 12.5 : 11.5) * R;
-            hc.save();
-            hc.translate(cx, base);
-            hc.scale(sx, 1);
-            hc.fillStyle = inkShade;
-            hc.fillText(s, 0, R * 0.8);
-            hc.fillStyle = ink;
-            hc.fillText(s, 0, 0);
-            hc.restore();
-          };
+        if (!mini) {
+          rect(ctx, inkShade, 6, 15, 4, 2);
+          rect(ctx, ink, 6, 14, 4, 2);
         }
+        // Smooth number drawn at full resolution over the upscaled pixel body.
+        paintNumber = (hc) => {
+          const px = mini ? 12 : 12.5;
+          hc.font = tileFont(px * R);
+          hc.textAlign = "center";
+          hc.textBaseline = "alphabetic";
+          const maxW = (w - 3) * R;
+          const tw = hc.measureText(s).width;
+          const sx = tw > maxW ? maxW / tw : 1; // squeeze two digits to fit
+          const cx = (w / 2) * R;
+          const base = (mini ? 12.5 : 11.5) * R;
+          hc.save();
+          hc.translate(cx, base);
+          hc.scale(sx, 1);
+          hc.fillStyle = inkShade;
+          hc.fillText(s, 0, R * 0.8);
+          hc.fillStyle = ink;
+          hc.fillText(s, 0, 0);
+          hc.restore();
+        };
       }
       const [big, bctx] = canvas((w + 1) * R, (h + 1) * R);
       bctx.drawImage(cv, 0, 0, (w + 1) * R, (h + 1) * R);
