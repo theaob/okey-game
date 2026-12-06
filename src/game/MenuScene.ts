@@ -3,8 +3,8 @@ import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
-import { type HtmlText, htmlText } from "./html";
-import { centerOnTallScreens, makeButton, topY } from "./ui";
+import { type HtmlText, htmlButton, htmlText } from "./html";
+import { centerOnTallScreens, topY } from "./ui";
 
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
@@ -61,15 +61,8 @@ export class MenuScene extends Phaser.Scene {
     }));
   }
 
-  /** Cel-shaded button with clean text on top. */
-  private button(x: number, y: number, w: number, label: string, onTap: () => void, enabled = true) {
-    const img = makeButton(this, x, y, w, "", onTap, enabled);
-    // Button art has a 4px shadow band at the bottom; center text on the face.
-    const t = htmlText(this, x, y - 2, label, { size: 12, color: enabled ? PAL.white : PAL.btnOffText, weight: 800 });
-    img.on("pointerdown", () => enabled && t.setY(y - 1));
-    img.on("pointerout", () => t.setY(y - 2));
-    img.on("pointerup", () => t.setY(y - 2));
-    return img;
+  private button(x: number, y: number, w: number, label: string, onTap: () => void) {
+    htmlButton(this, x, y, w, label, onTap);
   }
 
   private say(s: string, color: string) {

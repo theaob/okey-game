@@ -4,44 +4,66 @@ import { OnlineController, RoomState } from "./controller";
 import { PAL } from "./palette";
 import { account } from "./account";
 import { GAME_W, panelTexture, tableKey } from "./textures";
-import { centerOnTallScreens, makeButton, makeLabel, menuOffset, topY } from "./ui";
+import { type HtmlText, UI_FONT, htmlButton, htmlText } from "./html";
+import { centerOnTallScreens, menuOffset, topY } from "./ui";
 
-/** An HTML text input pinned over the canvas at game coordinates. */
+/** Nicknames and codes use only what the server and the pixel table font accept. */
+const clean = (s: string, max: number) => s.toUpperCase().replace(/[^A-Z0-9 ]/g, "").replace(/^ +/, "").slice(0, max);
+
+/** An HTML text input pinned over the canvas at game coordinates, in the readable UI font. */
 function domInput(scene: Phaser.Scene, x: number, y: number, w: number, placeholder: string, value = "", max = 10) {
+  const h = 32;
   const el = document.createElement("input");
+  el.type = "text";
   el.placeholder = placeholder;
   el.value = value;
   el.maxLength = max;
   el.autocomplete = "off";
   el.spellcheck = false;
+  // Typed text is upper case anyway: ask for capitals and keep the keyboard free of suggestions.
+  el.setAttribute("autocapitalize", "characters");
+  el.setAttribute("autocorrect", "off");
+  el.setAttribute("enterkeyhint", "go");
   Object.assign(el.style, {
-    position: "fixed", font: "bold 16px monospace", letterSpacing: "0.15em", textTransform: "uppercase", textAlign: "center",
-    background: PAL.ivory, color: PAL.ink, border: `3px solid ${PAL.ink}`, borderRadius: "0",
-    boxShadow: `inset 0 -4px 0 ${PAL.ivoryShade}`, outline: "none", padding: "4px 0",
+    position: "fixed", fontFamily: UI_FONT, fontWeight: "800", letterSpacing: "0.12em", textAlign: "center",
+    background: PAL.ivory, color: PAL.ink, border: `3px solid ${PAL.ink}`, borderRadius: "6px",
+    boxShadow: `inset 0 -4px 0 ${PAL.ivoryShade}`, outline: "none", padding: "0", margin: "0",
+    boxSizing: "border-box", zIndex: "6", caretColor: PAL.btnShade,
   });
+  // Show exactly what will be used while typing, instead of silently dropping letters later.
+  el.addEventListener("input", () => {
+    const v = clean(el.value, max);
+    if (v !== el.value) el.value = v;
+  });
+  el.addEventListener("focus", () => (el.style.borderColor = PAL.btn));
+  el.addEventListener("blur", () => (el.style.borderColor = PAL.ink));
   const place = () => {
     const r = scene.game.canvas.getBoundingClientRect();
     const k = r.width / GAME_W;
     Object.assign(el.style, {
-      left: `${r.left + (x - w / 2) * k}px`, top: `${r.top + (y - 13 + menuOffset()) * k}px`,
-      width: `${w * k}px`, height: `${26 * k}px`, fontSize: `${Math.round(12 * k)}px`, boxSizing: "border-box",
+      left: `${r.left + (x - w / 2) * k}px`, top: `${r.top + (y - h / 2 + menuOffset()) * k}px`,
+      width: `${w * k}px`, height: `${h * k}px`, fontSize: `${Math.round(15 * k)}px`,
     });
   };
   place();
   document.body.appendChild(el);
   scene.scale.on("resize", place);
+  window.addEventListener("resize", place);
   scene.events.once("shutdown", () => {
     el.remove();
     scene.scale.off("resize", place);
+    window.removeEventListener("resize", place);
   });
   return el;
 }
 
+type Thing = { destroy(): void };
+
 export class LobbyScene extends Phaser.Scene {
   private ctl: OnlineController | null = null;
-  private roomObjs: Phaser.GameObjects.GameObject[] = [];
-  private msg!: Phaser.GameObjects.Image;
-  private entry: Phaser.GameObjects.GameObject[] = [];
+  private roomObjs: Thing[] = [];
+  private msg!: HtmlText;
+  private entry: Thing[] = [];
   private inputs: HTMLInputElement[] = [];
   private mode: GameMode = "101";
 
@@ -51,43 +73,52 @@ export class LobbyScene extends Phaser.Scene {
 
   create() {
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    makeLabel(this, GAME_W / 2, 60, "PLAY ONLINE", PAL.gold, 3);
-    makeButton(this, 32, topY(18), 58, "BACK", () => this.exit());
-    this.msg = makeLabel(this, GAME_W / 2, 470, " ", PAL.white);
+    htmlText(this, GAME_W / 2, 60, "Play online", { size: 24, color: PAL.gold, weight: 900 });
+    htmlButton(this, 32, topY(18), 58, "Back", () => this.exit());
+    this.msg = htmlText(this, GAME_W / 2, 470, "", { size: 11 });
     this.roomObjs = [];
     this.showEntry();
   }
 
   private showEntry() {
-    const name = localStorage.getItem("okey.name") ?? "";
-    this.entry.push(makeLabel(this, GAME_W / 2, 106, "YOUR NICKNAME", PAL.hint));
-    const nameEl = domInput(this, GAME_W / 2, 130, 180, "NICKNAME", name, 10);
-    const modeLabel = () => (this.mode === "classic" ? "GAME: CLASSIC" : "GAME: OKEY 101");
-    const modeBtn = makeButton(this, GAME_W / 2, 172, 200, modeLabel(), () => {
+    const name = clean(localStorage.getItem("okey.name") ?? "", 10);
+    this.entry.push(htmlText(this, GAME_W / 2, 98, "Your nickname", { size: 11, color: PAL.hint }));
+    const nameEl = domInput(this, GAME_W / 2, 124, 200, "NICKNAME", name, 10);
+    const modeLabel = () => (this.mode === "classic" ? "Game: Classic" : "Game: Okey 101");
+    const modeBtn = htmlButton(this, GAME_W / 2, 172, 200, modeLabel(), () => {
       this.mode = this.mode === "classic" ? "101" : "classic";
       modeBtn.setLabel(modeLabel());
     });
     this.entry.push(modeBtn);
-    this.entry.push(makeButton(this, GAME_W / 2, 210, 200, "CREATE ROOM", () => this.go(nameEl.value, null)));
-    this.entry.push(makeLabel(this, GAME_W / 2, 256, "OR JOIN WITH A CODE", PAL.hint));
-    const codeEl = domInput(this, GAME_W / 2, 282, 110, "CODE", "", 4);
-    this.entry.push(makeButton(this, GAME_W / 2, 326, 200, "JOIN ROOM", () => this.go(nameEl.value, codeEl.value)));
+    this.entry.push(htmlButton(this, GAME_W / 2, 212, 200, "Create room", () => this.go(nameEl.value, null)));
+    this.entry.push(htmlText(this, GAME_W / 2, 256, "Or join with a code", { size: 11, color: PAL.hint }));
+    const codeEl = domInput(this, GAME_W / 2, 282, 120, "CODE", "", 4);
+    this.entry.push(htmlButton(this, GAME_W / 2, 326, 200, "Join room", () => this.go(nameEl.value, codeEl.value)));
     this.inputs = [nameEl, codeEl];
+    // The keyboard's Go key: next field from the name, join from the code.
+    const onKey = (el: HTMLInputElement, act: () => void) =>
+      el.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        act();
+      });
+    onKey(nameEl, () => (nameEl.blur(), this.say(name ? "" : "Tap Create room, or enter a code")));
+    onKey(codeEl, () => (codeEl.blur(), this.go(nameEl.value, codeEl.value)));
   }
 
   private go(nameRaw: string, code: string | null) {
-    const name = nameRaw.toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10);
-    if (!name) return this.say("PICK A NICKNAME FIRST", PAL.danger);
-    if (code !== null && code.trim().length !== 4) return this.say("CODES HAVE 4 LETTERS", PAL.danger);
+    const name = clean(nameRaw, 10).trim();
+    if (!name) return this.say("Pick a nickname first", PAL.danger);
+    if (code !== null && code.trim().length !== 4) return this.say("Codes have 4 letters", PAL.danger);
     localStorage.setItem("okey.name", name);
     for (const el of this.inputs) el.remove();
     for (const o of this.entry) o.destroy();
     this.entry = [];
-    this.say("CONNECTING...");
+    this.say("Connecting...");
     const ctl = new OnlineController(name);
     this.ctl = ctl;
     ctl.onError = (m) => {
-      this.say(m.toUpperCase(), PAL.danger);
+      this.say(m.charAt(0).toUpperCase() + m.slice(1), PAL.danger);
       if (!ctl.room && m === "room not found") this.time.delayedCall(1200, () => this.scene.restart());
     };
     ctl.onRoom = (r) => this.showRoom(r);
@@ -105,26 +136,27 @@ export class LobbyScene extends Phaser.Scene {
   private showRoom(r: RoomState) {
     for (const o of this.roomObjs) o.destroy();
     this.roomObjs = [];
-    const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.roomObjs.push(o), o);
-    add(makeLabel(this, GAME_W / 2, 100, "ROOM CODE", PAL.hint));
-    add(makeLabel(this, GAME_W / 2, 126, r.code, PAL.white, 5));
-    add(makeLabel(this, GAME_W / 2, 154, `${r.mode === "classic" ? "CLASSIC OKEY" : "OKEY 101"} - SHARE THE CODE`, PAL.hint));
+    const add = <T extends Thing>(o: T) => (this.roomObjs.push(o), o);
+    add(htmlText(this, GAME_W / 2, 98, "Room code", { size: 11, color: PAL.hint }));
+    add(htmlText(this, GAME_W / 2, 126, r.code, { size: 30, color: PAL.white, weight: 900, spacing: 0.18 }));
+    add(htmlText(this, GAME_W / 2, 154, `${r.mode === "classic" ? "Classic Okey" : "Okey 101"} · share the code`, {
+      size: 10, color: PAL.hint,
+    }));
     r.seats.forEach((s, i) => {
       const y = 192 + i * 34;
       add(this.add.image(GAME_W / 2, y, panelTexture(this, 250, 30, i === r.you ? "#6a4a2a" : "#4a3a5a")));
-      const label = s ? `${s.name}${s.host ? " - HOST" : ""}` : "EMPTY: BOT";
-      add(makeLabel(this, GAME_W / 2, y, label, i === r.you ? PAL.gold : s ? PAL.white : PAL.hint));
+      const label = s ? `${s.name}${s.host ? "  ·  host" : ""}` : "Empty seat: bot";
+      add(htmlText(this, GAME_W / 2, y - 1, label, { size: 12, color: i === r.you ? PAL.gold : s ? PAL.white : PAL.hint }));
     });
     const host = r.seats[r.you]?.host;
-    if (host) add(makeButton(this, GAME_W / 2, 350, 200, "START GAME", () => this.ctl?.start()));
-    else add(makeLabel(this, GAME_W / 2, 350, "WAITING FOR HOST", PAL.gold));
-    add(makeButton(this, GAME_W / 2, 392, 200, "LEAVE ROOM", () => this.exit(), true));
-    this.say(" ");
+    if (host) add(htmlButton(this, GAME_W / 2, 350, 200, "Start game", () => this.ctl?.start()));
+    else add(htmlText(this, GAME_W / 2, 350, "Waiting for host", { size: 12, color: PAL.gold }));
+    add(htmlButton(this, GAME_W / 2, 392, 200, "Leave room", () => this.exit()));
+    this.say("");
   }
 
   private say(s: string, color: string = PAL.ivory) {
-    this.msg.destroy();
-    this.msg = makeLabel(this, GAME_W / 2, 470, s, color, s.length > 34 ? 1 : 2);
+    this.msg.setText(s).setColor(color);
   }
 
   private exit() {
