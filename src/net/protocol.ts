@@ -13,6 +13,8 @@ export type ClientMsg =
   | { t: "hello"; token: string; name: string }
   | { t: "create"; mode?: GameMode }
   | { t: "join"; code: string }
+  /** Quick match: seat me at an open public table (a new one if none is waiting). */
+  | { t: "quick" }
   | { t: "start" }
   | { t: "act"; action: Action }
   | { t: "next" }
@@ -28,7 +30,7 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { t: "welcome"; token: string }
-  | { t: "room"; code: string; seats: (SeatSummary | null)[]; you: number; started: boolean; mode: GameMode }
+  | { t: "room"; code: string; seats: (SeatSummary | null)[]; you: number; started: boolean; mode: GameMode; quick?: boolean; startsIn?: number | null }
   | { t: "state"; view: TableView }
   | { t: "error"; msg: string }
   | { t: "left" }
@@ -46,3 +48,7 @@ export const DEAL_MS = 2_000;
 /** Server-side slack for clients whose clocks or animations run a little early. */
 export const DEAL_GRACE_MS = 300;
 export const ROOM_CODE_LEN = 4;
+/** A quick match table waits this long for other players, then bots fill the empty seats. */
+export const QUICK_WAIT_MS = 20_000;
+/** Someone who joins a quick match table late still gets this long to see who is there. */
+export const QUICK_MIN_WAIT_MS = 5_000;

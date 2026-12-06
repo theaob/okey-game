@@ -103,6 +103,10 @@ export interface RoomState {
   you: number;
   started: boolean;
   mode: GameMode;
+  /** Public quick match table. */
+  quick?: boolean;
+  /** Milliseconds until a quick match table starts with bots (null once started). */
+  startsIn?: number | null;
 }
 
 /** Online: thin client over the room server, which owns all game state. */
@@ -147,6 +151,9 @@ export class OnlineController implements Controller {
   }
   join(code: string) {
     this.send({ t: "join", code });
+  }
+  quick() {
+    this.send({ t: "quick" });
   }
   start() {
     this.send({ t: "start" });

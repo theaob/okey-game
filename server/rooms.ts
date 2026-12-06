@@ -3,7 +3,7 @@ import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
-  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, NEXT_ROUND_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
+  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, NEXT_ROUND_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
 import { ModerationStore } from "./moderation";
@@ -46,6 +46,9 @@ export class Room {
   private deadline: number | null = null;
   /** Clients watch the deal until then, so turns and bots wait for it. */
   private dealUntil = 0;
+  /** Quick match tables start by themselves at this time. */
+  private startAt: number | null = null;
+  private startTimer: unknown = null;
 
   constructor(
     readonly code: string,
@@ -53,7 +56,14 @@ export class Room {
     private onEmpty: (r: Room) => void,
     private store: ProfileStore,
     readonly mode: GameMode = DEFAULT_MODE,
+    /** Public quick match table: anyone matchmaking can be seated here until it starts. */
+    readonly quick = false,
   ) {}
+
+  /** Seats a quick match can still hand out. */
+  openSeats(): number {
+    return this.match ? 0 : this.seats.filter((s) => s === null).length;
+  }
 
   seatOf(token: string): number {
     return this.seats.findIndex((s) => s?.token === token);
@@ -67,6 +77,7 @@ export class Room {
       if (i < 0) return "room is full";
       this.seats[i] = { token, name, conn, bot: false };
       if (!this.host) this.host = token;
+      if (this.quick) this.armQuickStart();
     } else {
       // Reconnect: take the seat back from the bot.
       const s = this.seats[i]!;
@@ -90,6 +101,7 @@ export class Room {
     }
     if (!this.seats.some((s) => s && !s.bot && s.conn)) {
       this.timers.clear(this.timer);
+      this.timers.clear(this.startTimer);
       this.onEmpty(this);
       return;
     }
@@ -97,9 +109,29 @@ export class Room {
     this.broadcast();
   }
 
+  /** Quick match: start when the table is full, or once the wait is over with bots in the empty seats. */
+  private armQuickStart(): void {
+    if (this.openSeats() === 0) {
+      this.begin();
+      return;
+    }
+    const now = this.timers.now();
+    this.startAt = Math.max(this.startAt ?? now + QUICK_WAIT_MS, now + QUICK_MIN_WAIT_MS);
+    this.timers.clear(this.startTimer);
+    this.startTimer = this.timers.set(() => this.begin(), this.startAt - now);
+  }
+
   start(token: string): string | null {
     if (token !== this.host) return "only the host can start";
     if (this.match) return "already started";
+    this.begin();
+    return null;
+  }
+
+  private begin(): void {
+    if (this.match) return;
+    this.timers.clear(this.startTimer);
+    this.startAt = null;
     let b = 0;
     for (let i = 0; i < PLAYERS; i++)
       if (!this.seats[i]) this.seats[i] = { token: `bot-${i}`, name: BOT_NAMES[b++]!, conn: null, bot: true };
@@ -107,7 +139,6 @@ export class Room {
     this.dealUntil = this.timers.now() + DEAL_MS;
     this.schedule();
     this.broadcast();
-    return null;
   }
 
   handle(token: string, msg: ClientMsg): string | null {
@@ -240,7 +271,8 @@ export class Room {
     };
     this.seats.forEach((s, i) => {
       if (!s?.conn) return;
-      s.conn.send({ t: "room", code: this.code, seats, you: i, started: !!this.match, mode: this.mode });
+      const startsIn = this.startAt === null ? null : Math.max(0, this.startAt - this.timers.now());
+      s.conn.send({ t: "room", code: this.code, seats, you: i, started: !!this.match, mode: this.mode, quick: this.quick, startsIn });
       if (this.match) s.conn.send({ t: "state", view: viewFor(this.match.round, i, info, this.match.info(this.deadline)) });
     });
   }
@@ -261,14 +293,22 @@ export class Lobby {
     if (banned) for (const r of this.rooms.values()) r.rename(token, BANNED_NAME);
   }
 
-  create(mode: GameMode = DEFAULT_MODE): Room {
+  create(mode: GameMode = DEFAULT_MODE, quick = false): Room {
     let code: string;
     do {
       code = Array.from({ length: ROOM_CODE_LEN }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
     } while (this.rooms.has(code));
-    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code), this.store, mode);
+    const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code), this.store, mode, quick);
     this.rooms.set(code, room);
     return room;
+  }
+
+  /** The waiting public table with the most players (so tables fill up), or a new one. */
+  quickMatch(mode: GameMode = DEFAULT_MODE): Room {
+    let best: Room | null = null;
+    for (const r of this.rooms.values())
+      if (r.quick && r.mode === mode && r.openSeats() > 0 && (!best || r.openSeats() < best.openSeats())) best = r;
+    return best ?? this.create(mode, true);
   }
 
   get(code: string): Room | undefined {
@@ -305,10 +345,11 @@ export class Session {
     if (!this.token) return "say hello first";
     const econ = this.economy(msg);
     if (econ !== undefined) return econ;
-    if (msg.t === "create" || msg.t === "join") {
+    if (msg.t === "create" || msg.t === "join" || msg.t === "quick") {
       if (this.room) this.leave();
       const mode: GameMode = msg.t === "create" && PLAYABLE_MODES.includes(msg.mode as GameMode) ? msg.mode! : DEFAULT_MODE;
-      const room = msg.t === "create" ? this.lobby.create(mode) : this.lobby.get(String(msg.code ?? ""));
+      const room =
+        msg.t === "create" ? this.lobby.create(mode) : msg.t === "quick" ? this.lobby.quickMatch() : this.lobby.get(String(msg.code ?? ""));
       if (!room) return "room not found";
       const err = room.join(this.token, this.name, this.conn);
       if (err) return err;
