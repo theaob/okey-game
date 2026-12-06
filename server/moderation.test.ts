@@ -110,7 +110,16 @@ describe("admin endpoints", () => {
     const url2 = await serve(lobby, odd);
     expect((await fetch(`${url2}/admin/reports?key=${encodeURIComponent(odd)}`)).status).toBe(200);
     expect((await fetch(`${url2}/admin/reports`, { headers: { authorization: `Bearer ${odd}` } })).status).toBe(200);
-    expect((await fetch(`${url2}/admin/reports?key=wrong`)).status).toBe(401);
+    const bad = await fetch(`${url2}/admin/reports?key=wrong`);
+    expect(bad.status).toBe(401);
+    expect(await bad.json()).toMatchObject({ sent: "5 characters", expected: `${odd.length} characters` });
+    // A proxy's Basic auth header doesn't hide ?key=.
+    expect((await fetch(`${url2}/admin/reports?key=${encodeURIComponent(odd)}`, { headers: { authorization: "Basic eDp5" } })).status).toBe(200);
+    server!.close();
+    // Quotes and a trailing newline around the server's key (from a .env file) are ignored.
+    const url3 = await serve(lobby, `'abc123def456'\n`);
+    expect((await fetch(`${url3}/admin/reports?key=abc123def456`)).status).toBe(200);
+    expect((await fetch(`${url3}/admin/reports?key=%20abc123def456%20`)).status).toBe(200);
     server!.close();
     url = await serve(lobby, "secret123");
     const auth = { authorization: "Bearer secret123" };

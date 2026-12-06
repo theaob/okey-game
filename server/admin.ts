@@ -18,10 +18,22 @@ export function handleAdmin(lobby: Lobby, adminToken: string | undefined, req: I
     res.writeHead(code, { "content-type": "application/json" });
     res.end(JSON.stringify(body, null, 2));
   };
+  adminToken = clean(adminToken ?? "");
   if (!adminToken) return json(503, { error: "admin is off: ADMIN_TOKEN is not set on the server" }), true;
+  // Either way of sending the key works; a proxy's own Authorization header must not hide ?key=.
   const header = String(req.headers.authorization ?? "");
-  const given = header.startsWith("Bearer ") ? header.slice(7) : (url.searchParams.get("key") ?? "");
-  if (!same(given, adminToken)) return json(401, { error: "wrong admin key" }), true;
+  const fromHeader = /^bearer /i.test(header) ? clean(header.slice(7)) : "";
+  const fromQuery = clean(url.searchParams.get("key") ?? "");
+  if (!same(fromHeader, adminToken) && !same(fromQuery, adminToken)) {
+    const sent = fromQuery || fromHeader;
+    // Lengths only, never the keys: enough to spot a cut-off or quoted key.
+    console.log(`admin: wrong key (sent ${sent.length} characters, expected ${adminToken.length})`);
+    return json(401, {
+      error: "wrong admin key",
+      sent: sent ? `${sent.length} characters` : "no key (add ?key=... to the URL)",
+      expected: `${adminToken.length} characters`,
+    }), true;
+  }
 
   if (req.method === "GET" && url.pathname === "/admin/reports")
     return json(200, { players: lobby.moderation.summary(), reports: lobby.moderation.list() }), true;
@@ -35,7 +47,14 @@ export function handleAdmin(lobby: Lobby, adminToken: string | undefined, req: I
   return json(404, { error: "no such admin page; try GET /admin/reports" }), true;
 }
 
+/** Drops whitespace and one pair of wrapping quotes, which .env files and copy-paste often add. */
+export function clean(k: string): string {
+  const t = k.trim();
+  return /^(['"]).*\1$/.test(t) && t.length >= 2 ? t.slice(1, -1).trim() : t;
+}
+
 function same(a: string, b: string): boolean {
+  if (!a) return false;
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
