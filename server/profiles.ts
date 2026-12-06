@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Profile, newProfile } from "../src/core/economy";
+import { Profile, newProfile, normalizeProfile } from "../src/core/economy";
 
 /**
  * Player profiles keyed by device token. Kept in memory and flushed to a JSON
@@ -15,7 +15,7 @@ export class ProfileStore {
   constructor(private file: string | null = null) {
     if (file && existsSync(file)) {
       const data = JSON.parse(readFileSync(file, "utf8")) as { profiles: Record<string, Profile>; used: string[] };
-      for (const [k, v] of Object.entries(data.profiles)) this.profiles.set(k, { ...newProfile(), ...v });
+      for (const [k, v] of Object.entries(data.profiles)) this.profiles.set(k, normalizeProfile(v));
       for (const t of data.used ?? []) this.usedPurchaseTokens.add(t);
     }
     if (file) this.timer = setInterval(() => this.flush(), 5000);

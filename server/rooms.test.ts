@@ -58,7 +58,7 @@ describe("rooms", () => {
     a.send({ t: "start" });
     const view = a.last("state")!.view;
     expect(view.bots).toEqual([false, false, true, true]);
-    expect(view.myRack.length).toBeGreaterThanOrEqual(21);
+    expect(view.myRack.length).toBeGreaterThanOrEqual(14); // classic deals 14 (15 to the starter)
     // Opponents' racks are never sent.
     expect(JSON.stringify(view)).not.toContain('"racks"');
     expect(b.last("state")!.view.seat).toBe(1);
@@ -136,11 +136,14 @@ describe("rooms", () => {
     expect(a.last("state")!.view.roundNo).toBeGreaterThan(1);
   });
 
-  it("falls back to Okey 101 for an unknown mode", () => {
+  it("falls back to classic for an unknown or parked mode", () => {
     const lobby = new Lobby(new FakeTimers());
     const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
     a.send({ t: "create", mode: "poker" });
-    expect(a.last("room")!.mode).toBe("101");
+    expect(a.last("room")!.mode).toBe("classic");
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "create", mode: "101" });
+    expect(b.last("room")!.mode).toBe("classic");
   });
 
   it("closes a room when every human leaves", () => {
@@ -166,6 +169,22 @@ describe("profiles, shop and gifts", () => {
     expect(a.last("error")!.msg).toBe("locked");
     a.send({ t: "daily" });
     expect(a.last("profile")!.profile.coins).toBe(150);
+  });
+
+  it("buys and equips a rack skin, and shows it to the whole table", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "buy", item: "rack.walnut" });
+    expect(a.last("error")!.msg).toBe("not enough coins");
+    lobby.store.get("aaaaaaaaaaaaaaaa").coins = 300;
+    a.send({ t: "buy", item: "rack.walnut" });
+    a.send({ t: "equip", item: "rack.walnut" });
+    expect(a.last("profile")!.profile).toMatchObject({ coins: 50, equipped: { rack: "rack.walnut" } });
+    a.send({ t: "create" });
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code: a.last("room")!.code });
+    a.send({ t: "start" });
+    expect(b.last("state")!.view.rackSkins).toEqual(["rack.walnut", "rack.classic", "rack.classic", "rack.classic"]);
   });
 
   it("credits a verified purchase exactly once", async () => {

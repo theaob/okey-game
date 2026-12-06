@@ -11,36 +11,96 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { TileJuice, burst, popIn, popText, ring, shake, squash } from "./juice";
 import { sfx } from "./sfx";
+import { allowLandscape } from "./screen";
+
+/** What a rebuild after rotation carries over. */
+type Resume = { slots: (number | null)[]; lastRound: number; reported: number };
 
 const SLOTS = 15;
 const ROWS = 2;
-const RACK_X = 2;
+let RACK_X = 2;
 // Bottom-anchored positions are shifted by EXTRA_H on taller phones (set in init).
 let RACK_Y = 382;
-const SLOT_X0 = RACK_X + 6;
+let SLOT_X0 = RACK_X + 6;
 const SLOT_DX = 18;
 let ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-let TABLE = { x: 8, y: 90, w: 272, h: 170 };
+type Rect = { x: number; y: number; w: number; h: number };
+/** Where laid-down sets go, filled in order: one area in portrait, three in landscape. */
+let TABLES: Rect[] = [{ x: 42, y: 132, w: 204, h: 108 }];
+/** Horizontal centre of the table. */
+let CX = 144;
+/** Fixed UI spots, set per orientation in init. */
+let UI = {
+  menu: [32, 18], round: [70, 18], score: [282, 18],
+  sort: [40, 466, 74], pairs: [118, 466, 74], open: [220, 466, 130],
+  status: [144, 498], timer: [144, 346], me: [144, 372],
+  mat: [62, 234, 164, 132],
+};
 
-/** Screen positions by seat relative to you (0 = you, then counter-clockwise). */
+/**
+ * Screen positions by seat relative to you (0 = you, then counter-clockwise).
+ * The middle of the table is compact: pile and indicator in the centre, each
+ * player's discard at the corner on their right (yours bottom right, the one you
+ * take from bottom left).
+ */
 /** Badge centers; badges are BADGE_W x BADGE_H. */
 const seats = (top: number, dy: number) =>
-  [
-    { badge: [144, 372 + dy], discard: [264, 346 + dy] },
-    { badge: [250, 296 + dy], discard: [204, 296 + dy] },
-    { badge: [144, 60 + top], discard: [84, 60 + top] },
-    { badge: [38, 296 + dy], discard: [24, 346 + dy] },
+  LANDSCAPE ? landSeats() : [
+    { badge: [144, 372 + dy], discard: [204, 340 + dy], rack: null },
+    { badge: [254, 300 + dy], discard: [204, 260 + dy], rack: { x: 275, y: 197 + dy, side: "right" } },
+    { badge: [144, 60 + top], discard: [84, 260 + dy], rack: { x: 144, y: 97 + top, side: "top" } },
+    { badge: [34, 300 + dy], discard: [84, 340 + dy], rack: { x: 13, y: 197 + dy, side: "left" } },
   ] as const;
-let SEAT = seats(0, 0);
-const BADGE_W = 76;
+
+/**
+ * Landscape: your rack along the bottom with buttons either side, the compact centre
+ * just above it, the top player across the top, and side players at the edges.
+ * Sets go in a band across the top and either side of the centre.
+ */
+const landSeats = () => {
+  const W = GAME_W - SAFE_RIGHT;
+  const L = SAFE_LEFT;
+  return [
+    { badge: [CX, RACK_Y + 33], discard: [CX + 60, MID_Y + 40], rack: null },
+    { badge: [W - 44, MID_Y + 24], discard: [CX + 60, MID_Y - 40], rack: { x: W - 14, y: MID_Y - 46, side: "right" } },
+    { badge: [CX - 50, 25 + TOP], discard: [CX - 60, MID_Y - 40], rack: { x: CX + 46, y: 20 + TOP, side: "top" } },
+    { badge: [L + 44, MID_Y + 24], discard: [CX - 60, MID_Y + 40], rack: { x: L + 14, y: MID_Y - 46, side: "left" } },
+  ] as const;
+};
+let SEAT: ReturnType<typeof seats> = seats(0, 0);
+const BADGE_W = 66;
 const BADGE_H = 44;
-const PILE_X = 116;
-const INDICATOR_X = 158;
-let MID_Y = 296;
+let PILE_X = 124;
+let INDICATOR_X = 164;
+let MID_Y = 300;
+/** Pile, indicator and discards are drawn larger than rack tiles. */
+const BIG = 1.5;
+const bigScale = () => BIG * tileScale();
+
+/** All 106 tiles but the indicator start in 21 stacks of 5, laid out round the table. */
+const STACK_TILES = 105;
+const STACKS = 21;
+/** Stacks per seat, from the dealer round the table. */
+const STACKS_PER_SEAT = [6, 5, 5, 5];
+
+/** Where stack k of a seat's stacks sits, by seat relative to you: in front of their rack. */
+function stackPos(d: number, k: number, count: number): [number, number] {
+  const off = k - (count - 1) / 2;
+  if (LANDSCAPE) {
+    if (d === 0) return [RACK_X + 334 + off * 12, RACK_Y + 50];
+    if (d === 2) return [CX + 46 - off * 12, 44 + TOP];
+    if (d === 3) return [SAFE_LEFT + 36, MID_Y - 51 - off * 18];
+    return [GAME_W - SAFE_RIGHT - 36, MID_Y - 51 + off * 18];
+  }
+  if (d === 0) return [144 + off * 12, 368 + DY];
+  if (d === 2) return [144 - off * 12, 121 + TOP];
+  if (d === 3) return [34, 197 + DY - off * 21];
+  return [254, 197 + DY + off * 21];
+}
 let DY = 0;
 /** Top-anchored positions sit below the notch. */
 let TOP = 0;
@@ -69,6 +129,18 @@ export class GameScene extends Phaser.Scene {
   /** True while the opening deal plays; input waits and updates queue up. */
   private dealing = false;
   private pending: TableView | null = null;
+  /** Opponents' face-down racks by seat, redrawn on every render. */
+  private oppRacks = new Map<number, Phaser.GameObjects.Image>();
+  /** Opponent tile counts from the last render, to bump a rack when it changes. */
+  private lastCounts: number[] = [];
+  /** Stack images by index (0 = dealt first), redrawn on every render. */
+  private stackImgs: Phaser.GameObjects.Image[] = [];
+  /** Tiles taken from the stacks so far while dealing. */
+  private dealTaken = 0;
+  /** Rebuilt after a rotation: carry on the same game, no new deal. */
+  private resumed = false;
+  /** Last solo round reported for XP, so a rebuild doesn't count it twice. */
+  private reported = 0;
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -78,50 +150,94 @@ export class GameScene extends Phaser.Scene {
     super("game");
   }
 
-  init(data: { controller?: Controller; mode?: GameMode }) {
+  init(data: { controller?: Controller; mode?: GameMode; resume?: Resume }) {
+    // The world may be landscape here; menus put it back to portrait.
+    allowLandscape(this.game, true);
     TOP = SAFE_TOP;
     DY = SAFE_TOP + EXTRA_H;
-    RACK_Y = 382 + DY;
+    if (LANDSCAPE) {
+      const L = SAFE_LEFT;
+      const R = GAME_W - SAFE_RIGHT;
+      CX = Math.round((L + R) / 2);
+      RACK_X = CX - 142;
+      RACK_Y = GAME_H - 70 - SAFE_BOTTOM;
+      MID_Y = RACK_Y - 74;
+      const top = 64 + TOP;
+      TABLES = [
+        { x: L + 90, y: top, w: R - 90 - (L + 90), h: MID_Y - 60 - top },
+        { x: L + 90, y: MID_Y - 56, w: CX - 112 - (L + 90), h: 112 },
+        { x: CX + 112, y: MID_Y - 56, w: R - 90 - (CX + 112), h: 112 },
+      ];
+      UI = {
+        menu: [L + 34, 18 + TOP], round: [L + 70, 18 + TOP], score: [R - 6, 18 + TOP],
+        sort: [RACK_X - 50, RACK_Y + 16, 88], pairs: [RACK_X - 50, RACK_Y + 50, 88], open: [RACK_X + 334, RACK_Y + 16, 88],
+        status: [CX, RACK_Y - 9], timer: [CX, MID_Y + 44], me: [CX, RACK_Y + 20],
+        mat: [CX - 82, MID_Y - 56, 164, 112],
+      };
+    } else {
+      CX = 144;
+      RACK_X = 2;
+      RACK_Y = 382 + DY;
+      MID_Y = 300 + DY;
+      TABLES = [{ x: 42, y: 132 + TOP, w: 204, h: 108 + EXTRA_H }];
+      UI = {
+        menu: [32, 18 + TOP], round: [70, 18 + TOP], score: [282, 18 + TOP],
+        sort: [40, 466 + DY, 74], pairs: [118, 466 + DY, 74], open: [220, 466 + DY, 130],
+        status: [144, 498 + DY], timer: [144, 346 + DY], me: [144, 372 + DY],
+        mat: [62, MID_Y - 66, 164, 132],
+      };
+    }
+    SLOT_X0 = RACK_X + 6;
     ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-    MID_Y = 296 + DY;
+    PILE_X = CX - 20;
+    INDICATOR_X = CX + 20;
     SEAT = seats(TOP, DY);
-    TABLE = { x: 8, y: 90 + TOP, w: 272, h: 170 + EXTRA_H };
     this.ctl = data.controller ?? new LocalController(data.mode);
-    this.slots = Array(SLOTS * ROWS).fill(null);
+    this.resumed = !!data.resume;
+    this.slots = data.resume?.slots ?? Array(SLOTS * ROWS).fill(null);
     this.sprites.clear();
     this.tiles.clear();
     this.dynamic = [];
     this.overlay = [];
-    this.lastRound = 0;
+    this.lastRound = data.resume?.lastRound ?? 0;
+    this.reported = data.resume?.reported ?? 0;
     this.errorUntil = -1;
     this.dealing = false;
     this.pending = null;
+    this.oppRacks.clear();
+    this.lastCounts = [];
   }
 
   create() {
-    fitCamera(this);
+    fitCamera(this, true);
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     this.juice = new TileJuice(this);
-    this.add.image(RACK_X, RACK_Y, "rack").setOrigin(0);
-    makeButton(this, 32, 18 + TOP, 58, "Menu", () => {
+    this.add.image(RACK_X, RACK_Y, rackKey(this, account.profile.equipped.rack)).setOrigin(0);
+    makeButton(this, UI.menu[0]!, UI.menu[1]!, 58, "Menu", () => {
       this.ctl.leave();
       this.scene.start("menu");
     });
-    makeButton(this, 40, 466 + DY, 74, "Sort", () => this.autoSort("melds"));
-    makeButton(this, 118, 466 + DY, 74, "Pairs", () => this.autoSort("pairs"));
-    this.openBtn = makeButton(this, 220, 466 + DY, 130, "Open 0", () => this.onOpenOrLay(), false);
-    this.status = this.add.image(GAME_W / 2, 498 + DY, labelTexture(this, " ")).setScale(1 / TEXT_RES);
-    this.timerLabel = this.add.image(GAME_W / 2, 346 + DY, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
+    const [sx, sy, sw] = UI.sort as [number, number, number];
+    const [px, py, pw] = UI.pairs as [number, number, number];
+    const [ox, oy, ow] = UI.open as [number, number, number];
+    makeButton(this, sx, sy, sw, "Sort", () => this.autoSort("melds"));
+    makeButton(this, px, py, pw, "Pairs", () => this.autoSort("pairs"));
+    this.openBtn = makeButton(this, ox, oy, ow, "Open 0", () => this.onOpenOrLay(), false);
+    this.status = this.add.image(UI.status[0]!, UI.status[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES);
+    this.timerLabel = this.add.image(UI.timer[0]!, UI.timer[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
+
+    // A darker mat ties the pile, indicator and discards together in the middle.
+    this.add.graphics().fillStyle(0x0d2a1e, 0.22).fillRoundedRect(UI.mat[0]!, UI.mat[1]!, UI.mat[2]!, UI.mat[3]!, 12);
 
     const TR = TEXT_RES; // tile textures are hi-res: hit areas are in texture pixels
-    const pile = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setInteractive({
+    const pile = this.add.image(PILE_X, MID_Y, "tile-back").setScale(bigScale()).setInteractive({
       hitArea: new Phaser.Geom.Rectangle(-8 * TR, -8 * TR, (TILE_W + 16) * TR, (TILE_H + 16) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });
     pile.on("pointerup", () => this.myTurn("draw") && this.ctl.act({ type: "drawPile" }));
-    this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setScale(tileScale()).setInteractive({
+    this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setScale(bigScale()).setInteractive({
       hitArea: new Phaser.Geom.Rectangle(-6 * TR, -6 * TR, (TILE_W + 12) * TR, (TILE_H + 12) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
@@ -139,7 +255,16 @@ export class GameScene extends Phaser.Scene {
     this.ctl.onUpdate = (v) => this.update_(v);
     this.ctl.onError = (msg) => this.say(msg, PAL.danger, true);
     if (this.ctl.view) this.update_(this.ctl.view);
-    if (this.ctl instanceof LocalController) this.ctl.start();
+    if (this.ctl instanceof LocalController && !this.resumed) this.ctl.start();
+
+    // Rotating the phone rebuilds the screen for the new shape and carries on the game.
+    const relayout = () =>
+      this.scene.restart({
+        controller: this.ctl,
+        resume: { slots: [...this.slots], lastRound: this.lastRound, reported: this.reported },
+      });
+    this.game.events.on("relayout", relayout);
+    this.events.once("shutdown", () => this.game.events.off("relayout", relayout));
     if (this.ctl instanceof OnlineController) this.ctl.onGift = (from, to, gift) => this.playGift(from, to, gift);
 
     // Turn countdown for online games.
@@ -168,7 +293,8 @@ export class GameScene extends Phaser.Scene {
     this.render();
     if (newRound && freshDeal(v)) this.playDeal();
     if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0) {
-      if (!this.ctl.online) account.reportSoloRound(v.winner === v.seat);
+      if (!this.ctl.online && this.reported !== v.roundNo) account.reportSoloRound(v.winner === v.seat);
+      this.reported = v.roundNo;
       this.showRoundOver();
     }
     if (prev && !newRound) this.celebrate(prev);
@@ -221,14 +347,14 @@ export class GameScene extends Phaser.Scene {
     obj.setDepth(10);
 
     const [dx, dy] = SEAT[0].discard;
-    if (Math.abs(cx - dx) < 18 && Math.abs(cy - dy) < 20) {
+    if (Math.abs(cx - dx) < 22 && Math.abs(cy - dy) < 26) {
       if (this.myTurn("discard")) return this.ctl.act({ type: "discard", id });
       this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
       return this.layoutRack();
     }
 
     // Classic: drop a tile on the pile to go out with it.
-    if (this.classic && Math.abs(cx - PILE_X) < 18 && Math.abs(cy - MID_Y) < 20) {
+    if (this.classic && Math.abs(cx - PILE_X) < 20 && Math.abs(cy - MID_Y) < 26) {
       if (this.myTurn("discard")) return this.ctl.act({ type: "finish", id });
       this.say("Wait for your turn", PAL.danger, true);
       return this.layoutRack();
@@ -419,8 +545,27 @@ export class GameScene extends Phaser.Scene {
     const v = this.v;
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.dynamic.push(o), o);
 
-    add(makeLabel(this, 70, 18 + TOP, `Round ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
-    add(makeLabel(this, 282, 18 + TOP, `${this.classic ? "Points" : "Score"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
+    add(makeLabel(this, UI.round[0]!, UI.round[1]!, `Round ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
+    add(makeLabel(this, UI.score[0]!, UI.score[1]!, `${this.classic ? "Points" : "Score"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
+
+    this.stackImgs = [];
+    for (let i = 0; i < STACKS; i++) {
+      const [x, y] = this.stackPoint(i);
+      this.stackImgs.push(add(this.add.image(x, y, "__DEFAULT").setVisible(false)));
+    }
+    this.refreshStacks(Math.max(0, STACK_TILES - v.pileCount));
+
+    this.oppRacks.clear();
+    for (let p = 0; p < PLAYERS; p++) {
+      const rack = SEAT[this.rel(p)]!.rack;
+      if (!rack) continue;
+      const n = v.rackCounts[p]!;
+      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side, v.rackSkins?.[p])).setScale(0.5));
+      this.oppRacks.set(p, img);
+      const before = this.lastCounts[p];
+      if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
+    }
+    this.lastCounts = [...v.rackCounts];
 
     for (let p = 0; p < PLAYERS; p++) {
       const d = this.rel(p);
@@ -443,9 +588,9 @@ export class GameScene extends Phaser.Scene {
       const [x, y] = SEAT[this.rel(p)]!.discard;
       const pile = v.discards[p]!;
       const top = pile.at(-1);
-      add(this.add.rectangle(x, y, TILE_W + 4, TILE_H + 4, 0x000000, 0.18));
+      add(this.add.rectangle(x, y, TILE_W * BIG + 4, TILE_H * BIG + 4, 0x000000, 0.18));
       if (top) {
-        const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)).setScale(tileScale()));
+        const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)).setScale(bigScale()));
         if (p === this.leftOf(v.seat)) {
           img.setInteractive({
             hitArea: new Phaser.Geom.Rectangle(-8, -8, TILE_W + 16, TILE_H + 16),
@@ -455,30 +600,43 @@ export class GameScene extends Phaser.Scene {
           img.on("pointerup", () => this.onTakeDiscard());
         }
       }
-      if (pile.length > 1) add(makeLabel(this, x, y + 19, `${pile.length}`, PAL.hint, 1));
+      if (pile.length > 1) {
+        // Landscape: the bottom row's counts go beside the tile, clear of the status line.
+        const beside = LANDSCAPE && y > MID_Y;
+        const lbl = add(makeLabel(this, beside ? x + (x < CX ? 18 : -18) : x, beside ? y : y + 24, `${pile.length}`, PAL.hint, 1));
+        if (beside) lbl.setOrigin(x < CX ? 0 : 1, 0.5);
+      }
     }
-    add(makeLabel(this, SEAT[0].discard[0], SEAT[0].discard[1] - 20, "Drop", PAL.hint, 1));
-    add(makeLabel(this, SEAT[3].discard[0], SEAT[3].discard[1] - 20, "Take", PAL.hint, 1));
+    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], "Drop", PAL.hint, 1).setOrigin(0, 0.5));
+    add(makeLabel(this, SEAT[3].discard[0] - 24, SEAT[3].discard[1], "Take", PAL.hint, 1).setOrigin(1, 0.5));
 
-    add(makeLabel(this, PILE_X, MID_Y + 19, `${v.pileCount}`, PAL.white, 1));
+    add(makeLabel(this, PILE_X, MID_Y + 24, `${v.pileCount}`, PAL.white, 1));
     this.indicatorImg.setTexture(tileKey(v.indicator.color, v.indicator.value, false));
     if (v.canShowIndicator) {
-      const glow = add(this.add.rectangle(INDICATOR_X, MID_Y, TILE_W + 6, TILE_H + 6).setStrokeStyle(2, 0xf4c542));
+      const glow = add(this.add.rectangle(INDICATOR_X, MID_Y, TILE_W * BIG + 6, TILE_H * BIG + 6).setStrokeStyle(2, 0xf4c542));
       this.tweens.add({ targets: glow, alpha: 0.2, duration: 450, yoyo: true, repeat: -1 });
       glow.once("destroy", () => this.tweens.killTweensOf(glow));
-      add(makeLabel(this, INDICATOR_X, MID_Y + 19, "Tap: show", PAL.gold, 1));
-    } else add(makeLabel(this, INDICATOR_X, MID_Y + 19, "Okey +1", PAL.gold, 1));
-    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 19, "Finish", PAL.hint, 1));
+      add(makeLabel(this, INDICATOR_X, MID_Y + 24, "Tap: show", PAL.gold, 1));
+    } else add(makeLabel(this, INDICATOR_X, MID_Y + 24, "Okey +1", PAL.gold, 1));
+    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 24, "Finish", PAL.hint, 1));
 
     this.meldBounds = [];
-    let x = TABLE.x;
-    let y = TABLE.y;
+    let area = 0;
+    let x = TABLES[0]!.x;
+    let y = TABLES[0]!.y;
     const ownerColor = [0xf6ecd2, 0xd93a32, 0x2f6fd6, 0xe09a12];
     v.tableMelds.forEach((m) => {
       const w = m.tiles.length * MINI_W;
-      if (x + w > TABLE.x + TABLE.w) {
-        x = TABLE.x;
+      const t = TABLES[area]!;
+      if (x + w > t.x + t.w) {
+        x = t.x;
         y += MINI_H + 4;
+        // Next area once this one is full (the last one just keeps going).
+        if (y + MINI_H > t.y + t.h && area < TABLES.length - 1) {
+          area++;
+          x = TABLES[area]!.x;
+          y = TABLES[area]!.y;
+        }
       }
       m.tiles.forEach((t, i) => add(this.add.image(x + i * MINI_W, y, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(tileScale())));
       add(this.add.rectangle(x + w / 2, y + MINI_H + 1, w - 2, 1, ownerColor[this.rel(m.owner)]!, 0.8));
@@ -499,6 +657,32 @@ export class GameScene extends Phaser.Scene {
     }
     this.layoutRack();
     this.updateOpenButton();
+  }
+
+  /** Which seat stack i belongs to, and where it sits. */
+  private stackPoint(i: number): [number, number] {
+    let k = i;
+    let n = 0;
+    while (k >= STACKS_PER_SEAT[n]!) k -= STACKS_PER_SEAT[n++]!;
+    const seat = (this.v.dealer + n) % PLAYERS;
+    return stackPos(this.rel(seat), k, STACKS_PER_SEAT[n]!);
+  }
+
+  /** Show the stacks with `taken` tiles already gone, taken from stack 0 onwards. */
+  private refreshStacks(taken: number) {
+    this.stackImgs.forEach((img, i) => {
+      if (!img.active) return;
+      const n = Phaser.Math.Clamp(5 * (i + 1) - taken, 0, 5);
+      if (n > 0) img.setTexture(stackKey(this, n)).setVisible(true);
+      else img.setVisible(false);
+    });
+  }
+
+  /** A small nudge on an opponent's rack when they draw (towards them) or play (towards the table). */
+  private bumpRack(img: Phaser.GameObjects.Image, side: "top" | "left" | "right", grew: boolean) {
+    const out = grew ? -1 : 1; // +1 = towards the middle of the table
+    const [dx, dy] = side === "top" ? [0, 2 * out] : side === "left" ? [2 * out, 0] : [-2 * out, 0];
+    this.tweens.add({ targets: img, x: img.x + dx, y: img.y + dy, duration: 70, yoyo: true, ease: "Sine.out" });
   }
 
   private say(msg: string, color: string = PAL.ivory, sticky = false) {
@@ -590,11 +774,11 @@ export class GameScene extends Phaser.Scene {
       const [x, y] = this.seatPoint(p);
       const mine = p === v.seat;
       this.time.delayedCall(step * 70 + 380, () => {
-        const cy = TABLE.y + TABLE.h / 2 + 20;
-        popText(this, mine ? GAME_W / 2 : x, mine ? cy : y - 30, mine ? "Opened!" : "Open!", PAL.gold, mine ? 4 : 2, 800);
+        const cy = TABLES[0]!.y + TABLES[0]!.h / 2 + 20;
+        popText(this, mine ? CX : x, mine ? cy : y - 30, mine ? "Opened!" : "Open!", PAL.gold, mine ? 4 : 2, 800);
         if (mine) {
-          burst(this, GAME_W / 2, cy, sparks, 18, 120);
-          ring(this, GAME_W / 2, cy, 0xf2c14e, 40);
+          burst(this, CX, cy, sparks, 18, 120);
+          ring(this, CX, cy, 0xf2c14e, 40);
           shake(this, 2);
         }
       });
@@ -634,7 +818,7 @@ export class GameScene extends Phaser.Scene {
           sfx.win();
           shake(this, 3);
           for (let k = 0; k < 4; k++)
-            this.time.delayedCall(k * 140, () => burst(this, 40 + Math.random() * 208, 120 + Math.random() * 60, sparks, 16, 130));
+            this.time.delayedCall(k * 140, () => burst(this, CX - 104 + Math.random() * 208, 120 + Math.random() * 60, sparks, 16, 130));
         } else {
           sfx.lose();
           shake(this, 0.8);
@@ -683,27 +867,39 @@ export class GameScene extends Phaser.Scene {
     const WAVE = 300;
     const step = (DEAL_MS - FLY - FLIP - WAVE - 120) / stacks.length;
     let next = 0;
+    // Every tile comes off the table stacks in order, starting with the dealer's.
+    this.dealTaken = 0;
+    this.refreshStacks(0);
+    let g = 0;
     stacks.forEach(({ p, n }, k) => {
       const at = k * step;
       for (let j = 0; j < n; j++) {
         const delay = at + j * 22;
+        const [sx, sy] = this.stackPoint(Math.min(STACKS - 1, Math.floor(g / 5)));
+        const taken = ++g;
+        this.time.delayedCall(delay, () => {
+          this.dealTaken = Math.max(this.dealTaken, taken);
+          this.refreshStacks(this.dealTaken);
+        });
         if (p === v.seat) {
           const m = mine[next++];
           if (!m) continue;
           const [x, y] = m.pos;
+          m.s.setPosition(sx - TILE_W / 2, sy - TILE_H / 2);
           this.tweens.add({
             targets: m.s, x, y, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => m.s.setVisible(true).setDepth(20 + next),
           });
         } else {
-          const [bx, by] = SEAT[this.rel(p)]!.badge;
-          const t = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setDepth(30).setVisible(false);
+          const rack = SEAT[this.rel(p)]!.rack!;
+          const t = this.add.image(sx, sy, "tile-back").setScale(0.6 * tileScale()).setDepth(30).setVisible(false);
+          const turn = rack.side === "top" ? 0 : 90;
           this.tweens.add({
-            targets: t, x: bx + (j - 1) * 4, y: by, scale: 0.55 * tileScale(), angle: (j - 1) * 12, delay, duration: FLY, ease: "Cubic.out",
+            targets: t, x: rack.x, y: rack.y, scale: 0.45 * tileScale(), angle: turn + (j - 1) * 10, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => t.setVisible(true),
             onComplete: () => t.destroy(),
           });
-          // Fade out on arrival so the stack doesn't cover the name badge.
+          // Fade out as it lands, so it melts into the rack.
           this.tweens.add({ targets: t, alpha: 0, delay: delay + FLY * 0.6, duration: FLY * 0.4 });
         }
       }
@@ -713,11 +909,12 @@ export class GameScene extends Phaser.Scene {
     const flipAt = stacks.length * step + FLY + 40;
     const flip = (img: Phaser.GameObjects.Image, x0: number, face: string, delay: number, done?: () => void) => {
       const half = img.originX === 0 ? TILE_W / 2 : 0;
+      const sx = img.scaleX;
       this.tweens.add({
         targets: img, scaleX: 0, x: x0 + half, delay, duration: FLIP / 2, ease: "Sine.in",
         onComplete: () => {
           img.setTexture(face);
-          this.tweens.add({ targets: img, scaleX: tileScale(), x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
+          this.tweens.add({ targets: img, scaleX: sx, x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
         },
       });
     };
@@ -750,8 +947,8 @@ export class GameScene extends Phaser.Scene {
     this.closeGiftPicker();
     const g = this.picker;
     const D = 150;
-    const cx = GAME_W / 2;
-    const cy = 210;
+    const cx = CX;
+    const cy = LANDSCAPE ? Math.round(GAME_H / 2) : 210;
     g.push(this.add.rectangle(cx, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.35).setDepth(D).setInteractive().on("pointerup", () => this.closeGiftPicker()));
     g.push(this.add.image(cx, cy, panelTexture(this, 264, 132)).setDepth(D + 1).setInteractive());
     g.push(makeLabel(this, cx, cy - 50, `Gift to ${short(this.v.names[to]!)}`, PAL.gold).setDepth(D + 2));
@@ -779,7 +976,7 @@ export class GameScene extends Phaser.Scene {
   /** Where a seat sits on screen, for gift flights. */
   private seatPoint(p: number): [number, number] {
     const d = this.rel(p);
-    if (d === 0) return [GAME_W / 2, 372 + DY];
+    if (d === 0) return [UI.me[0]!, UI.me[1]!];
     const [x, y] = SEAT[d]!.badge;
     return [x, y];
   }
@@ -815,19 +1012,19 @@ export class GameScene extends Phaser.Scene {
     const D = 200;
     g.push(this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x1b1424, 0.55).setDepth(D).setInteractive());
     const tall = this.classic && !!v.finish;
-    g.push(this.add.image(GAME_W / 2, tall ? 253 : 236, panelTexture(this, 272, tall ? 254 : 220)).setDepth(D + 1));
+    g.push(this.add.image(144, tall ? 253 : 236, panelTexture(this, 272, tall ? 254 : 220)).setDepth(D + 1));
     const title = v.winner < 0 ? "Pile empty" : v.winner === v.seat ? "You win!" : `${short(v.names[v.winner]!)} wins`;
-    g.push(makeLabel(this, GAME_W / 2, 150, title, PAL.gold, 3).setDepth(D + 2));
+    g.push(makeLabel(this, 144, 150, title, PAL.gold, 3).setDepth(D + 2));
     // Classic: show how the winner went out, with their hand.
     const f = this.classic ? v.finish : null;
     const dy = f ? 34 : 0;
     if (f) {
       const how = f.pairs && f.okey ? "Pairs + okey ×4" : f.pairs ? "Seven pairs ×2" : f.okey ? "Okey finish ×2" : "Hand complete";
-      g.push(makeLabel(this, GAME_W / 2, 172, how, PAL.ivory).setDepth(D + 2));
+      g.push(makeLabel(this, 144, 172, how, PAL.ivory).setDepth(D + 2));
       const gap = 4;
       const w = f.groups.reduce((s, gr) => s + gr.length * MINI_W, 0) + gap * (f.groups.length - 1);
       const k = Math.min(1, 256 / w);
-      let x = GAME_W / 2 - (w * k) / 2;
+      let x = 144 - (w * k) / 2;
       for (const gr of f.groups) {
         for (const t of gr) {
           g.push(this.add.image(x, 182, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(k * tileScale()).setDepth(D + 2));
@@ -855,8 +1052,16 @@ export class GameScene extends Phaser.Scene {
       note = v.gameOver ? `Game over: ${leader === v.seat ? "you win" : `${short(v.names[leader]!)} wins`}` : "Game ends at 0 points";
       if (v.gameOver) next = "New game";
     }
-    g.push(makeLabel(this, GAME_W / 2, 290 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
-    g.push(makeButton(this, GAME_W / 2, 320 + dy, 160, next, () => this.ctl.nextRound()).setDepth(D + 2));
+    g.push(makeLabel(this, 144, 290 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
+    // Laid out for portrait; in landscape the panel moves to the middle of the screen.
+    const ox = CX - 144;
+    const oy = LANDSCAPE ? Math.round(GAME_H / 2) - (tall ? 253 : 236) : 0;
+    for (const o of g.slice(1)) {
+      const t = o as unknown as Phaser.GameObjects.Components.Transform;
+      t.x += ox;
+      t.y += oy;
+    }
+    g.push(makeButton(this, 144 + ox, 320 + dy + oy, 160, next, () => this.ctl.nextRound()).setDepth(D + 2));
   }
 }
 

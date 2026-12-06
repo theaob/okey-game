@@ -1,5 +1,5 @@
-import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS } from "../src/core/economy";
-import { GAME_MODES, GameMode, Match } from "../src/core/match";
+import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, rackSkinOf } from "../src/core/economy";
+import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
@@ -49,7 +49,7 @@ export class Room {
     private timers: Timers,
     private onEmpty: (r: Room) => void,
     private store: ProfileStore,
-    readonly mode: GameMode = "101",
+    readonly mode: GameMode = DEFAULT_MODE,
   ) {}
 
   seatOf(token: string): number {
@@ -206,6 +206,8 @@ export class Room {
       names: this.seats.map((s) => s?.name ?? ""),
       bots: this.seats.map((s) => !!s?.bot),
       connected: this.seats.map((s) => !!s && (s.bot || !!s.conn)),
+      // A dropped player keeps their own rack while a bot plays for them.
+      rackSkins: this.seats.map((s) => (s && !s.token.startsWith("bot-") ? rackSkinOf(this.store.get(s.token)) : "rack.classic")),
     };
     this.seats.forEach((s, i) => {
       if (!s?.conn) return;
@@ -223,7 +225,7 @@ export class Lobby {
     readonly verifier: PurchaseVerifier = noVerifier,
   ) {}
 
-  create(mode: GameMode = "101"): Room {
+  create(mode: GameMode = DEFAULT_MODE): Room {
     let code: string;
     do {
       code = Array.from({ length: ROOM_CODE_LEN }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
@@ -268,7 +270,7 @@ export class Session {
     if (econ !== undefined) return econ;
     if (msg.t === "create" || msg.t === "join") {
       if (this.room) this.leave();
-      const mode: GameMode = msg.t === "create" && GAME_MODES.includes(msg.mode as GameMode) ? msg.mode! : "101";
+      const mode: GameMode = msg.t === "create" && PLAYABLE_MODES.includes(msg.mode as GameMode) ? msg.mode! : DEFAULT_MODE;
       const room = msg.t === "create" ? this.lobby.create(mode) : this.lobby.get(String(msg.code ?? ""));
       if (!room) return "room not found";
       const err = room.join(this.token, this.name, this.conn);
