@@ -58,7 +58,7 @@ describe("rooms", () => {
     a.send({ t: "start" });
     const view = a.last("state")!.view;
     expect(view.bots).toEqual([false, false, true, true]);
-    expect(view.myRack.length).toBeGreaterThanOrEqual(21);
+    expect(view.myRack.length).toBeGreaterThanOrEqual(14); // classic deals 14 (15 to the starter)
     // Opponents' racks are never sent.
     expect(JSON.stringify(view)).not.toContain('"racks"');
     expect(b.last("state")!.view.seat).toBe(1);
@@ -136,11 +136,14 @@ describe("rooms", () => {
     expect(a.last("state")!.view.roundNo).toBeGreaterThan(1);
   });
 
-  it("falls back to Okey 101 for an unknown mode", () => {
+  it("falls back to classic for an unknown or parked mode", () => {
     const lobby = new Lobby(new FakeTimers());
     const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
     a.send({ t: "create", mode: "poker" });
-    expect(a.last("room")!.mode).toBe("101");
+    expect(a.last("room")!.mode).toBe("classic");
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "create", mode: "101" });
+    expect(b.last("room")!.mode).toBe("classic");
   });
 
   it("closes a room when every human leaves", () => {
