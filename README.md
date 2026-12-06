@@ -110,7 +110,7 @@ Profiles live on the server, keyed by a device token, and are saved to
 | Env var | Purpose |
 |---|---|
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Service account key (JSON string) used to verify purchases |
-| `ANDROID_PACKAGE` | App id, default `com.theaob.okey` |
+| `ANDROID_PACKAGE` | App id, default `com.onurbaykal.okey` |
 | `ALLOW_TEST_PURCHASES=1` | Dev only: accept fake `test-` tokens (what the web build sends) |
 | `DATA_DIR` | Where profiles are stored |
 

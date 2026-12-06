@@ -64,7 +64,7 @@ export class GooglePlayVerifier implements PurchaseVerifier {
 
 export function verifierFromEnv(): PurchaseVerifier {
   const json = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
-  if (json) return new GooglePlayVerifier(JSON.parse(json), process.env.ANDROID_PACKAGE ?? "com.theaob.okey");
+  if (json) return new GooglePlayVerifier(JSON.parse(json), process.env.ANDROID_PACKAGE ?? "com.onurbaykal.okey");
   if (process.env.ALLOW_TEST_PURCHASES === "1") return testVerifier;
   return noVerifier;
 }
