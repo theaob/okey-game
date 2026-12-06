@@ -1,3 +1,4 @@
+import { rackSkinOf } from "../core/economy";
 import { Action, GameMode, Match } from "../core/match";
 import { PLAYERS } from "../core/okey101";
 import { TableView, viewFor } from "../core/view";
@@ -70,7 +71,12 @@ export class LocalController implements Controller {
   }
 
   private emit() {
-    const seats = { names: this.names, bots: [false, true, true, true], connected: Array(PLAYERS).fill(true) };
+    const seats = {
+      names: this.names,
+      bots: [false, true, true, true],
+      connected: Array(PLAYERS).fill(true),
+      rackSkins: this.names.map((_, i) => (i === 0 ? rackSkinOf(account.profile) : "rack.classic")),
+    };
     this.view = viewFor(this.match.round, 0, seats, this.match.info());
     this.onUpdate(this.view);
   }

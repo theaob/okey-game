@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awardRound, buyItem, claimDaily, equipItem, levelFor, newProfile, owns, spendOnGift, xpForLevel } from "./economy";
+import { awardRound, normalizeProfile, rackSkinOf, buyItem, claimDaily, equipItem, levelFor, newProfile, owns, spendOnGift, xpForLevel } from "./economy";
 
 describe("economy", () => {
   it("starts with free items equipped and some coins", () => {
@@ -48,5 +48,24 @@ describe("economy", () => {
     const p = newProfile();
     awardRound(p, "online", true);
     expect(p).toMatchObject({ rounds: 1, wins: 1, xp: 35, coins: 125 });
+  });
+  it("sells rack skins and starts everyone on classic wood", () => {
+    const p = newProfile();
+    expect(p.equipped.rack).toBe("rack.classic");
+    expect(owns(p, "rack.gold")).toBe(false);
+    p.coins = 1600;
+    expect(buyItem(p, "rack.gold").ok).toBe(true);
+    expect(equipItem(p, "rack.gold").ok).toBe(true);
+    expect(rackSkinOf(p)).toBe("rack.gold");
+    expect(p.coins).toBe(100);
+  });
+  it("upgrades profiles saved before racks existed", () => {
+    const old = { coins: 7, owned: ["tile.classic", "tile.gold"], equipped: { tile: "tile.gold", table: "table.green" } };
+    const p = normalizeProfile(old as never);
+    expect(p.coins).toBe(7);
+    expect(p.equipped).toEqual({ tile: "tile.gold", table: "table.green", rack: "rack.classic" });
+    expect(p.owned).toContain("rack.classic");
+    expect(p.owned).toContain("tile.gold");
+    expect(rackSkinOf({ ...p, equipped: { ...p.equipped, rack: "rack.bogus" } })).toBe("rack.classic");
   });
 });
