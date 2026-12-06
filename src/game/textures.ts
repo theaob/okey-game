@@ -337,8 +337,8 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
 export const oppRackSize = () => ({ w: 78, h: 24 });
 
 /**
- * An opponent's ıstaka seen from across the table: just the board in their
- * equipped skin, with empty shelves, so their tiles stay out of sight. Drawn at
+ * An opponent's ıstaka seen from across the table: only the back of the board,
+ * in their equipped skin, so neither shelves nor tiles are visible. Drawn at
  * twice its size for detail: show it with setScale(0.5). side "top" has the
  * front at the bottom; "left" and "right" are turned so the front faces the
  * middle of the table.
@@ -350,7 +350,8 @@ export function oppRackKey(scene: Phaser.Scene, side: "top" | "left" | "right", 
   const w = oppRackSize().w * 2;
   const h = oppRackSize().h * 2;
   const [flat, fctx] = canvas(w, h);
-  drawRack(fctx, rackSkin(skinId), w, h, [3, 21], 14);
+  // The back of the board: the skin's wood, grain, trim and inlay, but no shelves.
+  drawRack(fctx, rackSkin(skinId), w, h, []);
   if (side === "top") {
     scene.textures.addCanvas(key, flat);
     return key;
