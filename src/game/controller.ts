@@ -14,6 +14,9 @@ export interface Controller {
   onError: (msg: string) => void;
   act(a: Action): void;
   nextRound(): void;
+  /** Stop playing while the player is on the menu; resume() carries on. */
+  pause(): void;
+  resume(): void;
   leave(): void;
 }
 
@@ -30,6 +33,7 @@ export class LocalController implements Controller {
   private names = ["You", "Bot 1", "Bot 2", "Bot 3"];
   /** Bots wait for the dealing animation to finish. */
   private dealUntil = 0;
+  private paused = false;
 
   constructor(mode: GameMode = DEFAULT_MODE) {
     this.match = new Match(0, undefined, mode);
@@ -56,12 +60,23 @@ export class LocalController implements Controller {
     this.runBots();
   }
 
-  leave() {
+  pause() {
+    this.paused = true;
     if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  resume() {
+    this.paused = false;
+    this.runBots();
+  }
+
+  leave() {
+    this.pause();
   }
 
   private runBots() {
-    if (this.timer || this.match.over || this.match.round.current === 0) return;
+    if (this.timer || this.paused || this.match.over || this.match.round.current === 0) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       this.match.playBot(this.match.round.current);
@@ -144,6 +159,11 @@ export class OnlineController implements Controller {
   gift(to: number, gift: string) {
     this.send({ t: "gift", to, gift });
   }
+  /** The server keeps our seat (and plays out our turns) while we're on the menu. */
+  pause() {
+    this.onGift = () => {};
+  }
+  resume() {}
   leave() {
     this.lastCode = "";
     this.send({ t: "leave" });

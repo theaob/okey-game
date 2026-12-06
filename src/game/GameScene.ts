@@ -14,9 +14,8 @@ import { PAL } from "./palette";
 import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { allowLandscape } from "./screen";
+import { type Resume, pauseGame } from "./session";
 
-/** What a rebuild after rotation carries over. */
-type Resume = { slots: (number | null)[]; lastRound: number; reported: number };
 
 const SLOTS = 15;
 const ROWS = 2;
@@ -211,7 +210,9 @@ export class GameScene extends Phaser.Scene {
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     this.add.image(RACK_X, RACK_Y, rackKey(this, account.profile.equipped.rack)).setOrigin(0);
     makeButton(this, UI.menu[0]!, UI.menu[1]!, 58, "Menu", () => {
-      this.ctl.leave();
+      // Keep the game so the menu can offer to carry on with it, unless it's finished.
+      if (this.v?.gameOver) this.ctl.leave();
+      else pauseGame(this.ctl, this.snapshot());
       this.scene.start("menu");
     });
     const [sx, sy, sw] = UI.sort as [number, number, number];
@@ -252,12 +253,13 @@ export class GameScene extends Phaser.Scene {
     this.ctl.onError = (msg) => this.say(msg, PAL.danger, true);
     if (this.ctl.view) this.update_(this.ctl.view);
     if (this.ctl instanceof LocalController && !this.resumed) this.ctl.start();
+    else if (this.resumed) this.ctl.resume();
 
     // Rotating the phone rebuilds the screen for the new shape and carries on the game.
     const relayout = () =>
       this.scene.restart({
         controller: this.ctl,
-        resume: { slots: [...this.slots], lastRound: this.lastRound, reported: this.reported },
+        resume: this.snapshot(),
       });
     this.game.events.on("relayout", relayout);
     this.events.once("shutdown", () => this.game.events.off("relayout", relayout));
@@ -265,6 +267,10 @@ export class GameScene extends Phaser.Scene {
 
     // Turn countdown for online games.
     this.time.addEvent({ delay: 250, loop: true, callback: () => this.tickTimer() });
+  }
+
+  private snapshot(): Resume {
+    return { slots: [...this.slots], lastRound: this.lastRound, reported: this.reported };
   }
 
   // ---------- state updates ----------
