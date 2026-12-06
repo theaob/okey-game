@@ -215,50 +215,40 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
 export type RackWood = [string, string, string, string];
 export const CLASSIC_WOOD: RackWood = [PAL.woodHi, PAL.wood, PAL.woodShade, PAL.woodDeep];
 
-/** Each row of an opponent's rack holds this many face-down tiles before it grows. */
-const OPP_ROW = 12;
-/** Width of one face-down tile on an opponent rack. */
-const OPP_PITCH = 6;
-
 /** Size of an opponent rack laid out across the screen (top seat); side seats swap w and h. */
-export const oppRackSize = (n: number) => ({ w: Math.max(OPP_ROW, Math.ceil(n / 2)) * OPP_PITCH + 6, h: 24 });
+export const oppRackSize = () => ({ w: 78, h: 24 });
 
 /**
- * An opponent's ıstaka seen from across the table: a small two-tier wooden board
- * with their tiles standing face down on both shelves, centred. side "top" has
- * the front at the bottom; "left" and "right" are turned so the front faces the
- * middle of the table.
+ * An opponent's ıstaka seen from across the table: only the back of the board,
+ * so their tiles stay out of sight. side "top" has the front at the bottom;
+ * "left" and "right" are turned so the front faces the middle of the table.
  */
-export function oppRackKey(scene: Phaser.Scene, n: number, side: "top" | "left" | "right", wood: RackWood = CLASSIC_WOOD): string {
-  const key = `opp-rack2-${n}-${side}-${wood.join("")}`;
+export function oppRackKey(scene: Phaser.Scene, side: "top" | "left" | "right", wood: RackWood = CLASSIC_WOOD): string {
+  const key = `opp-rack3-${side}-${wood.join("")}`;
   if (scene.textures.exists(key)) return key;
-  const { w, h } = oppRackSize(n);
+  const { w, h } = oppRackSize();
   const [flat, fctx] = canvas(w, h);
   const [hi, base, shade, deep] = wood;
-  // Board.
-  rect(fctx, PAL.ink, 1, 0, w - 2, h);
-  rect(fctx, PAL.ink, 0, 1, w, h - 2);
-  rect(fctx, base, 1, 1, w - 2, h - 2);
-  rect(fctx, hi, 2, 1, w - 4, 1);
-  rect(fctx, deep, 1, h - 2, w - 2, 1);
-  for (let gx = 6; gx < w - 10; gx += 19) rect(fctx, shade, gx, 4 + ((gx / 19) % 2) * 9, 6, 1);
-  // Two shelves, each with a row of tiles standing on its ledge.
-  const rows = [Math.ceil(n / 2), Math.floor(n / 2)];
-  rows.forEach((count, r) => {
-    const top = 2 + r * 10;
-    const x0 = 3 + ((Math.max(OPP_ROW, Math.ceil(n / 2)) - count) * OPP_PITCH) / 2;
-    for (let i = 0; i < count; i++) {
-      const x = x0 + i * OPP_PITCH;
-      rect(fctx, PAL.ink, x, top, OPP_PITCH, 8);
-      rect(fctx, PAL.backTeal, x + 1, top + 1, OPP_PITCH - 2, 6);
-      rect(fctx, PAL.backTealHi, x + 1, top + 1, OPP_PITCH - 2, 1);
-      rect(fctx, PAL.backTealHi, x + 2, top + 4, 1, 1);
-    }
-    // Ledge in front of the row.
-    rect(fctx, PAL.ink, 1, top + 7, w - 2, 1);
-    rect(fctx, hi, 1, top + 8, w - 2, 1);
-    rect(fctx, shade, 1, top + 9, w - 2, 1);
-  });
+  // Back panel, slightly narrower at the top like a slanted board.
+  rect(fctx, PAL.ink, 3, 0, w - 6, h);
+  rect(fctx, PAL.ink, 1, 2, w - 2, h - 3);
+  rect(fctx, PAL.ink, 0, 4, w, h - 6);
+  rect(fctx, base, 4, 1, w - 8, h - 2);
+  rect(fctx, base, 2, 3, w - 4, h - 5);
+  rect(fctx, base, 1, 5, w - 2, h - 8);
+  rect(fctx, hi, 4, 1, w - 8, 1);
+  rect(fctx, hi, 2, 3, 2, 1);
+  rect(fctx, hi, w - 4, 3, 2, 1);
+  // The two shelves show as ridges across the back.
+  for (const y of [9, 16]) {
+    rect(fctx, shade, 1, y, w - 2, 1);
+    rect(fctx, hi, 1, y + 1, w - 2, 1);
+  }
+  rect(fctx, shade, 1, h - 4, w - 2, 1);
+  rect(fctx, deep, 2, h - 3, w - 4, 1);
+  // Wood grain.
+  for (const [gx, gy, gw] of [[8, 5, 10], [30, 6, 14], [56, 4, 9], [16, 12, 12], [44, 13, 16], [62, 12, 8], [24, 19, 11], [50, 19, 13]] as const)
+    rect(fctx, shade, gx, gy, gw, 1);
   if (side === "top") {
     scene.textures.addCanvas(key, flat);
     return key;

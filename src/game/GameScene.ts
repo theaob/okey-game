@@ -463,7 +463,7 @@ export class GameScene extends Phaser.Scene {
       const rack = SEAT[this.rel(p)]!.rack;
       if (!rack) continue;
       const n = v.rackCounts[p]!;
-      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, n, rack.side)));
+      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side)));
       this.oppRacks.set(p, img);
       const before = this.lastCounts[p];
       if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
@@ -616,15 +616,6 @@ export class GameScene extends Phaser.Scene {
     const indicatorFace = this.indicatorImg.texture.key;
     this.indicatorImg.setTexture("tile-back");
 
-    // Opponents' racks start empty and fill as their stacks land.
-    const dealt = v.rackCounts.map(() => 0);
-    const fillRack = (p: number) => {
-      const rack = SEAT[this.rel(p)]!.rack;
-      const img = this.oppRacks.get(p);
-      if (rack && img?.active) img.setTexture(oppRackKey(this, dealt[p]!, rack.side));
-    };
-    for (let p = 0; p < PLAYERS; p++) if (p !== v.seat) fillRack(p);
-
     // Stacks of up to three, round the table, until every rack is full.
     const left = [...v.rackCounts];
     const order = Array.from({ length: PLAYERS }, (_, k) => (v.dealer + 1 + k) % PLAYERS);
@@ -668,11 +659,7 @@ export class GameScene extends Phaser.Scene {
           this.tweens.add({
             targets: t, x: rack.x, y: rack.y, scale: 0.45 * tileScale(), angle: turn + (j - 1) * 10, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => t.setVisible(true),
-            onComplete: () => {
-              t.destroy();
-              dealt[p]! += 1;
-              fillRack(p);
-            },
+            onComplete: () => t.destroy(),
           });
           // Fade out as it lands, so it melts into the rack.
           this.tweens.add({ targets: t, alpha: 0, delay: delay + FLY * 0.6, duration: FLY * 0.4 });
