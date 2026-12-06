@@ -1,6 +1,8 @@
-# Okey
+# The AoB's Okey
 
 An original mobile Okey tile game with a cel-shaded pixel-art look. Android first.
+
+**Name:** the game (title screen, store listing) is *The AoB's Okey*; the Android launcher label stays a short *Okey* (`capacitor.config.ts` `appName` and `android/app/src/main/res/values/strings.xml`). Set the Play Console app title to *The AoB's Okey* by hand.
 
 - **Modes:** Okey 101 and classic Okey, each vs bots (single player) or in online rooms (multiplayer)
 - **Stack:** TypeScript, Phaser 4, Vite, Vitest, Capacitor for Android
