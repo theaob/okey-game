@@ -526,24 +526,72 @@ export function labelTexture(scene: Phaser.Scene, s: string, color: string = PAL
   return key;
 }
 
-/** A cel-shaded button texture, drawn at TEXT_RES (show with setScale(1 / TEXT_RES)); returns its key. */
+/** Button height in game pixels (the drop shadow adds BUTTON_SHADOW below and to the right). */
 export const BUTTON_H = 30;
+export const BUTTON_SHADOW = 2;
 
-export function buttonTexture(scene: Phaser.Scene, label: string, w: number, enabled: boolean, scale = 2): string {
+/**
+ * Button looks. Menu buttons are okey tiles: an ivory face with a thick bevelled edge and the
+ * label printed in one of the tile number colors. "action" is the orange block used on the
+ * table itself, so in-game controls don't get mistaken for tiles in the rack.
+ */
+export type ButtonTone = "red" | "blue" | "black" | "action";
+
+/** Label ink per tone: [main, shadow]. Slightly darker than tile numbers so text stays readable. */
+const BUTTON_INK: Record<Exclude<ButtonTone, "action">, [string, string]> = {
+  red: ["#c8302a", "#e8b8a4"],
+  blue: ["#2a62c4", "#b4c4e0"],
+  black: ["#2a2a34", "#c8b896"],
+};
+/** A disabled tile: greyed ivory, like a tile left face up in the sun. */
+const TILE_OFF: [string, string, string, string] = ["#e4dccb", "#cfc6b2", "#ab9f88", "#837764"];
+
+export function buttonTexture(scene: Phaser.Scene, label: string, w: number, enabled: boolean, scale = 2, tone: ButtonTone = "black"): string {
   // Shrink text that would not fit rather than overflow the button.
   while (scale > 1 && labelWidth(label, scale) > w - 10) scale--;
-  const key = `btn-${label}-${w}-${enabled}-${scale}-${TEXT_RES}`;
+  const key = `btn-${tone}-${label}-${w}-${enabled}-${scale}-${TEXT_RES}`;
   if (scene.textures.exists(key)) return key;
   const h = BUTTON_H;
   const thick = 4;
   const R = TEXT_RES;
+  const S = BUTTON_SHADOW;
   // Pixel-art block at 1x, scaled up without smoothing so it stays chunky.
-  const [px, pctx] = canvas(w, h);
-  if (enabled) celBlock(pctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, thick);
-  else celBlock(pctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, thick);
-  const [cv, ctx] = canvas(w * R, h * R);
-  ctx.drawImage(px, 0, 0, w * R, h * R);
-  if (label) paintText(ctx, label, (w * R) / 2, ((h - thick) * R) / 2 + R * 0.5, enabled ? PAL.white : PAL.btnOffText, scale, R, PAL.ink);
+  const [px, pctx] = canvas(w + S, h + S);
+  const cx = (w * R) / 2;
+  const cy = ((h - thick) * R) / 2 + R * 0.5;
+  if (tone === "action") {
+    if (enabled) celBlock(pctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, thick);
+    else celBlock(pctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, thick);
+    const [cv, ctx] = canvas((w + S) * R, (h + S) * R);
+    ctx.drawImage(px, 0, 0, (w + S) * R, (h + S) * R);
+    if (label) paintText(ctx, label, cx, cy, enabled ? PAL.white : PAL.btnOffText, scale, R, PAL.ink);
+    addHiRes(scene, key, cv);
+    return key;
+  }
+  // Tile: soft drop shadow, ivory body with a deep bevelled bottom edge, a printed label.
+  const [hi, base, shade, deep] = enabled ? [PAL.ivoryHi, PAL.ivory, PAL.ivoryShade, PAL.ivoryDeep] : TILE_OFF;
+  rect(pctx, "rgba(27,20,36,0.35)", S, S, w, h);
+  celBlock(pctx, 0, 0, w, h, hi, base, shade, deep, thick);
+  // Real tiles are thick: deepen the bevelled bottom edge, with a lit lip where it meets the face.
+  const edge = 7;
+  rect(pctx, shade, 1, h - 1 - edge, w - 2, edge - 1);
+  rect(pctx, deep, 1, h - 2, w - 2, 1);
+  rect(pctx, hi, 2, h - 1 - edge, w - 4, 1);
+  const [ink, inkShade] = enabled ? BUTTON_INK[tone] : ["#8f8572", "#e8e0cf"];
+  const [cv, ctx] = canvas((w + S) * R, (h + S) * R);
+  ctx.drawImage(px, 0, 0, (w + S) * R, (h + S) * R);
+  if (label) {
+    ctx.save();
+    ctx.font = fontCss(scale, R);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const ty = ((h - edge) / 2) * R;
+    ctx.fillStyle = inkShade;
+    ctx.fillText(label, cx, ty + R * 0.9);
+    ctx.fillStyle = ink;
+    ctx.fillText(label, cx, ty);
+    ctx.restore();
+  }
   addHiRes(scene, key, cv);
   return key;
 }

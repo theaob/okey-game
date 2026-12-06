@@ -88,10 +88,10 @@ export class ShopScene extends Phaser.Scene {
 
     const bx = 236;
     if (equipped) this.keep(makeLabel(this, bx, y, "In use", PAL.gold));
-    else if (have) this.keep(makeButton(this, bx, y, 80, "Equip", () => account.equip(item.id)));
+    else if (have) this.keep(makeButton(this, bx, y, 80, "Equip", () => account.equip(item.id), true, 2, "blue"));
     else if (item.unlock.coins) {
       const price = item.unlock.coins;
-      this.keep(makeButton(this, bx + 6, y, 68, `${price}`, () => account.buy(item.id), p.coins >= price));
+      this.keep(makeButton(this, bx + 6, y, 68, `${price}`, () => account.buy(item.id), p.coins >= price, 2, "blue"));
       this.keep(this.add.image(bx - 34, y - 2, "coin").setScale(2).setDepth(5));
     } else this.keep(makeLabel(this, bx, y, "Locked", PAL.btnOffText));
   }
@@ -115,9 +115,9 @@ export class ShopScene extends Phaser.Scene {
       this.keep(this.add.image(GAME_W / 2, y, panelTexture(this, 276, 56)));
       for (let k = 0; k <= i; k++) this.keep(this.add.image(24 + k * 5, y - k * 2, "coin").setScale(2));
       this.keep(makeLabel(this, 50, y, `${o.coins}`, PAL.gold, 3).setOrigin(0, 0.5));
-      this.keep(makeButton(this, 222, y, 108, o.price, () => this.buyPack(o)));
+      this.keep(makeButton(this, 222, y, 108, o.price, () => this.buyPack(o), true, 2, "blue"));
     });
-    this.keep(makeButton(this, GAME_W / 2, 380, 200, "Daily bonus +50", () => account.daily()));
+    this.keep(makeButton(this, GAME_W / 2, 380, 200, "Daily bonus +50", () => account.daily(), true, 2, "red"));
   }
 
   private async buyPack(o: CoinOffer) {

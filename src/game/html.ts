@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { GAME_W } from "./textures";
-import { makeButton } from "./ui";
+import { type ButtonTone, makeButton } from "./ui";
 
 import { UI_FONT, fontWeight } from "./fonts";
 export { UI_FONT };
@@ -76,11 +76,12 @@ export function htmlText(scene: Phaser.Scene, x: number, y: number, s: string, s
 
 export type HtmlButton = { setLabel(l: string): void; destroy(): void };
 
-/** Cel-shaded button with UI-font text (now drawn crisp in the canvas itself). */
+/** Okey tile button with UI-font text (drawn crisp in the canvas itself). */
 export function htmlButton(
   scene: Phaser.Scene, x: number, y: number, w: number, label: string, onTap: () => void, enabled = true,
+  tone: ButtonTone = "black",
 ): HtmlButton {
-  const img = makeButton(scene, x, y, w, label, onTap, enabled);
+  const img = makeButton(scene, x, y, w, label, onTap, enabled, 2, tone);
   return {
     setLabel: (l) => img.setLabel(l, enabled),
     destroy: () => img.destroy(),
