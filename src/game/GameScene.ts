@@ -219,13 +219,13 @@ export class GameScene extends Phaser.Scene {
       if (this.v?.gameOver) this.ctl.leave();
       else pauseGame(this.ctl, this.snapshot());
       this.scene.start("menu");
-    });
+    }, true, 2, "action");
     const [sx, sy, sw] = UI.sort as [number, number, number];
     const [px, py, pw] = UI.pairs as [number, number, number];
     const [ox, oy, ow] = UI.open as [number, number, number];
-    makeButton(this, sx, sy, sw, "Sort", () => this.autoSort("melds"));
-    makeButton(this, px, py, pw, "Pairs", () => this.autoSort("pairs"));
-    this.openBtn = makeButton(this, ox, oy, ow, "Open 0", () => this.onOpenOrLay(), false);
+    makeButton(this, sx, sy, sw, "Sort", () => this.autoSort("melds"), true, 2, "action");
+    makeButton(this, px, py, pw, "Pairs", () => this.autoSort("pairs"), true, 2, "action");
+    this.openBtn = makeButton(this, ox, oy, ow, "Open 0", () => this.onOpenOrLay(), false, 2, "action");
     this.status = this.add.image(UI.status[0]!, UI.status[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES);
     this.timerLabel = this.add.image(UI.timer[0]!, UI.timer[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
 
@@ -1093,7 +1093,7 @@ export class GameScene extends Phaser.Scene {
       t.x += ox;
       t.y += oy;
     }
-    g.push(makeButton(this, 144 + ox, 320 + dy + oy, 160, next, () => this.ctl.nextRound()).setDepth(D + 2));
+    g.push(makeButton(this, 144 + ox, 320 + dy + oy, 160, next, () => this.ctl.nextRound(), true, 2, "red").setDepth(D + 2));
   }
 }
 

@@ -98,11 +98,11 @@ export class LobbyScene extends Phaser.Scene {
       });
       this.entry.push(modeBtn);
     }
-    this.entry.push(htmlButton(this, GAME_W / 2, 212 + dy, 200, "Quick match", () => this.go(nameEl.value, "quick")));
+    this.entry.push(htmlButton(this, GAME_W / 2, 212 + dy, 200, "Quick match", () => this.go(nameEl.value, "quick"), true, "red"));
     this.entry.push(htmlText(this, GAME_W / 2, 256 + dy, "Or play with friends", { size: 11, color: PAL.hint }));
-    this.entry.push(htmlButton(this, GAME_W / 2, 282 + dy, 200, "Create room", () => this.go(nameEl.value, null)));
+    this.entry.push(htmlButton(this, GAME_W / 2, 282 + dy, 200, "Create room", () => this.go(nameEl.value, null), true, "blue"));
     const codeEl = domInput(this, GAME_W / 2 - 52, 326 + dy, 96, "CODE", "", 4);
-    this.entry.push(htmlButton(this, GAME_W / 2 + 50, 326 + dy, 100, "Join", () => this.go(nameEl.value, codeEl.value)));
+    this.entry.push(htmlButton(this, GAME_W / 2 + 50, 326 + dy, 100, "Join", () => this.go(nameEl.value, codeEl.value), true, "blue"));
     this.inputs = [nameEl, codeEl];
     // The keyboard's Go key: next field from the name, join from the code.
     const onKey = (el: HTMLInputElement, act: () => void) =>
@@ -175,8 +175,8 @@ export class LobbyScene extends Phaser.Scene {
       const tick = () => label.setText(`Bots fill empty seats in ${Math.max(0, Math.ceil((at - Date.now()) / 1000))}s`);
       tick();
       this.countdown = this.time.addEvent({ delay: 250, loop: true, callback: tick });
-      if (host) add(htmlButton(this, GAME_W / 2, 360, 200, "Start now", () => this.ctl?.start()));
-    } else if (host) add(htmlButton(this, GAME_W / 2, 350, 200, "Start game", () => this.ctl?.start()));
+      if (host) add(htmlButton(this, GAME_W / 2, 360, 200, "Start now", () => this.ctl?.start(), true, "red"));
+    } else if (host) add(htmlButton(this, GAME_W / 2, 350, 200, "Start game", () => this.ctl?.start(), true, "red"));
     else add(htmlText(this, GAME_W / 2, 350, "Waiting for host", { size: 12, color: PAL.gold }));
     add(htmlButton(this, GAME_W / 2, r.quick && host ? 406 : 392, 200, "Leave room", () => this.exit()));
     this.say("");
