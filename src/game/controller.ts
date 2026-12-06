@@ -1,7 +1,7 @@
 import { Action, GameMode, Match } from "../core/match";
 import { PLAYERS } from "../core/okey101";
 import { TableView, viewFor } from "../core/view";
-import type { ClientMsg, SeatSummary, ServerMsg } from "../net/protocol";
+import { DEAL_MS, type ClientMsg, type SeatSummary, type ServerMsg } from "../net/protocol";
 import { account } from "./account";
 import { serverUrl, storedToken } from "./net";
 
@@ -27,12 +27,15 @@ export class LocalController implements Controller {
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private names = ["YOU", "BOT 1", "BOT 2", "BOT 3"];
+  /** Bots wait for the dealing animation to finish. */
+  private dealUntil = 0;
 
   constructor(mode: GameMode = "101") {
     this.match = new Match(0, undefined, mode);
   }
 
   start() {
+    this.dealUntil = Date.now() + DEAL_MS;
     this.emit();
     this.runBots();
   }
@@ -47,6 +50,7 @@ export class LocalController implements Controller {
   nextRound() {
     if (!this.match.over) return;
     this.match.startRound();
+    this.dealUntil = Date.now() + DEAL_MS;
     this.emit();
     this.runBots();
   }
@@ -62,7 +66,7 @@ export class LocalController implements Controller {
       this.match.playBot(this.match.round.current);
       this.emit();
       this.runBots();
-    }, BOT_DELAY);
+    }, BOT_DELAY + Math.max(0, this.dealUntil - Date.now()));
   }
 
   private emit() {

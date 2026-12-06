@@ -1,11 +1,12 @@
 import Phaser from "phaser";
+import { drawLogo } from "./logo";
 import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
-import { type HtmlText, htmlText } from "./html";
+import { type HtmlText, htmlButton, htmlText } from "./html";
 import { saveSettings, settings } from "./settings";
-import { centerOnTallScreens, makeButton, topY } from "./ui";
+import { centerOnTallScreens, topY } from "./ui";
 
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
@@ -19,13 +20,8 @@ export class MenuScene extends Phaser.Scene {
     account.connect();
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    const word = [[0, 1], [1, 5], [2, 7], [3, 3]] as const;
-    word.forEach(([c, v], i) => {
-      const t = this.add.image(GAME_W / 2 - 33 + i * 22, 110, tileKey(c, v, false));
-      this.tweens.add({ targets: t, y: 104, duration: 700, yoyo: true, repeat: -1, delay: i * 120, ease: "Sine.inOut" });
-    });
-    htmlText(this, GAME_W / 2, 152, "Okey", { size: 44, color: PAL.gold, weight: 900 });
-    htmlText(this, GAME_W / 2, 184, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
+    drawLogo(this, GAME_W / 2, 74, 154);
+    htmlText(this, GAME_W / 2, 198, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
     htmlText(this, GAME_W / 2, 216, "Single player", { size: 10, color: PAL.hint });
     this.button(GAME_W / 2, 240, 220, "Okey 101 vs bots", () => this.scene.start("game", { mode: "101" }));
     this.button(GAME_W / 2, 280, 220, "Classic vs bots", () => this.scene.start("game", { mode: "classic" }));
@@ -64,29 +60,17 @@ export class MenuScene extends Phaser.Scene {
     }));
   }
 
-  /** Cel-shaded button with clean text on top. */
-  private button(x: number, y: number, w: number, label: string, onTap: () => void, enabled = true) {
-    const img = makeButton(this, x, y, w, "", onTap, enabled);
-    // Button art has a 4px shadow band at the bottom; center text on the face.
-    const t = htmlText(this, x, y - 2, label, { size: 12, color: enabled ? PAL.white : PAL.btnOffText, weight: 800 });
-    img.on("pointerdown", () => enabled && t.setY(y - 1));
-    img.on("pointerout", () => t.setY(y - 2));
-    img.on("pointerup", () => t.setY(y - 2));
-    return img;
+  private button(x: number, y: number, w: number, label: string, onTap: () => void) {
+    htmlButton(this, x, y, w, label, onTap);
   }
 
   /** A small on/off switch for a device setting; restarts the menu so the change shows. */
   private toggle(x: number, y: number, label: string, key: "sound" | "crt") {
     const on = settings[key];
-    const img = makeButton(this, x, y, 106, "", () => {
+    htmlButton(this, x, y, 106, `${label}: ${on ? "on" : "off"}`, () => {
       saveSettings({ [key]: !on });
       this.scene.restart();
-    }, true);
-    if (!on) img.setTint(0x8a8094);
-    const t = htmlText(this, x, y - 2, `${label}: ${on ? "on" : "off"}`, { size: 10, color: on ? PAL.white : PAL.btnOffText, weight: 800 });
-    img.on("pointerdown", () => t.setY(y - 1));
-    img.on("pointerout", () => t.setY(y - 2));
-    img.on("pointerup", () => t.setY(y - 2));
+    }, true, on ? PAL.white : PAL.btnOffText);
   }
 
   private say(s: string, color: string) {

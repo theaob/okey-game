@@ -118,7 +118,12 @@ export class TileJuice {
     ty -= pp.lift * 3;
     // Idle float, a little out of step per tile.
     ty += Math.sin(now * 2.1 + pp.phase) * 0.35;
-    if (dt > 0) {
+    if (!sprite.visible) {
+      // Hidden tiles (e.g. waiting to be dealt) jump straight to where they are.
+      pp.x = tx;
+      pp.y = ty;
+      pp.vx = pp.vy = 0;
+    } else if (dt > 0) {
       const k = dragging ? 2600 : 900;
       const d = dragging ? 70 : 34;
       [pp.x, pp.vx] = spring(pp.x, pp.vx, tx, k, d, dt);
