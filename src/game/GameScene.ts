@@ -11,7 +11,7 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 
 const SLOTS = 15;
@@ -22,16 +22,16 @@ let RACK_Y = 382;
 const SLOT_X0 = RACK_X + 6;
 const SLOT_DX = 18;
 let ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-let TABLE = { x: 8, y: 90, w: 272, h: 170 };
+let TABLE = { x: 22, y: 108, w: 244, h: 152 };
 
 /** Screen positions by seat relative to you (0 = you, then counter-clockwise). */
 /** Badge centers; badges are BADGE_W x BADGE_H. */
 const seats = (top: number, dy: number) =>
   [
-    { badge: [144, 372 + dy], discard: [264, 346 + dy] },
-    { badge: [250, 296 + dy], discard: [204, 296 + dy] },
-    { badge: [144, 60 + top], discard: [84, 60 + top] },
-    { badge: [38, 296 + dy], discard: [24, 346 + dy] },
+    { badge: [144, 372 + dy], discard: [264, 346 + dy], rack: null },
+    { badge: [250, 296 + dy], discard: [204, 296 + dy], rack: { x: 278, y: 202 + dy, side: "right" } },
+    { badge: [144, 60 + top], discard: [84, 60 + top], rack: { x: 144, y: 97 + top, side: "top" } },
+    { badge: [38, 296 + dy], discard: [24, 346 + dy], rack: { x: 10, y: 202 + dy, side: "left" } },
   ] as const;
 let SEAT = seats(0, 0);
 const BADGE_W = 76;
@@ -66,6 +66,10 @@ export class GameScene extends Phaser.Scene {
   /** True while the opening deal plays; input waits and updates queue up. */
   private dealing = false;
   private pending: TableView | null = null;
+  /** Opponents' face-down racks by seat, redrawn on every render. */
+  private oppRacks = new Map<number, Phaser.GameObjects.Image>();
+  /** Opponent tile counts from the last render, to bump a rack when it changes. */
+  private lastCounts: number[] = [];
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -82,7 +86,7 @@ export class GameScene extends Phaser.Scene {
     ROW_Y = [RACK_Y + 6, RACK_Y + 33];
     MID_Y = 296 + DY;
     SEAT = seats(TOP, DY);
-    TABLE = { x: 8, y: 90 + TOP, w: 272, h: 170 + EXTRA_H };
+    TABLE = { x: 22, y: 108 + TOP, w: 244, h: 152 + EXTRA_H };
     this.ctl = data.controller ?? new LocalController(data.mode);
     this.slots = Array(SLOTS * ROWS).fill(null);
     this.sprites.clear();
@@ -93,6 +97,8 @@ export class GameScene extends Phaser.Scene {
     this.errorUntil = -1;
     this.dealing = false;
     this.pending = null;
+    this.oppRacks.clear();
+    this.lastCounts = [];
   }
 
   create() {
@@ -415,6 +421,18 @@ export class GameScene extends Phaser.Scene {
     add(makeLabel(this, 70, 18 + TOP, `Round ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
     add(makeLabel(this, 282, 18 + TOP, `${this.classic ? "Points" : "Score"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
 
+    this.oppRacks.clear();
+    for (let p = 0; p < PLAYERS; p++) {
+      const rack = SEAT[this.rel(p)]!.rack;
+      if (!rack) continue;
+      const n = v.rackCounts[p]!;
+      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, n, rack.side)));
+      this.oppRacks.set(p, img);
+      const before = this.lastCounts[p];
+      if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
+    }
+    this.lastCounts = [...v.rackCounts];
+
     for (let p = 0; p < PLAYERS; p++) {
       const d = this.rel(p);
       if (d === 0) continue;
@@ -494,6 +512,13 @@ export class GameScene extends Phaser.Scene {
     this.updateOpenButton();
   }
 
+  /** A small nudge on an opponent's rack when they draw (towards them) or play (towards the table). */
+  private bumpRack(img: Phaser.GameObjects.Image, side: "top" | "left" | "right", grew: boolean) {
+    const out = grew ? -1 : 1; // +1 = towards the middle of the table
+    const [dx, dy] = side === "top" ? [0, 2 * out] : side === "left" ? [2 * out, 0] : [-2 * out, 0];
+    this.tweens.add({ targets: img, x: img.x + dx, y: img.y + dy, duration: 70, yoyo: true, ease: "Sine.out" });
+  }
+
   private say(msg: string, color: string = PAL.ivory, sticky = false) {
     if (sticky) this.errorUntil = this.time.now + 1800;
     const scale = labelWidth(msg, 2) > GAME_W - 8 ? 1 : 2;
@@ -535,6 +560,15 @@ export class GameScene extends Phaser.Scene {
     const indicatorFace = this.indicatorImg.texture.key;
     this.indicatorImg.setTexture("tile-back");
 
+    // Opponents' racks start empty and fill as their stacks land.
+    const dealt = v.rackCounts.map(() => 0);
+    const fillRack = (p: number) => {
+      const rack = SEAT[this.rel(p)]!.rack;
+      const img = this.oppRacks.get(p);
+      if (rack && img?.active) img.setTexture(oppRackKey(this, dealt[p]!, rack.side));
+    };
+    for (let p = 0; p < PLAYERS; p++) if (p !== v.seat) fillRack(p);
+
     // Stacks of up to three, round the table, until every rack is full.
     const left = [...v.rackCounts];
     const order = Array.from({ length: PLAYERS }, (_, k) => (v.dealer + 1 + k) % PLAYERS);
@@ -561,14 +595,19 @@ export class GameScene extends Phaser.Scene {
             onStart: () => m.s.setVisible(true).setDepth(20 + next),
           });
         } else {
-          const [bx, by] = SEAT[this.rel(p)]!.badge;
+          const rack = SEAT[this.rel(p)]!.rack!;
           const t = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setDepth(30).setVisible(false);
+          const turn = rack.side === "top" ? 0 : 90;
           this.tweens.add({
-            targets: t, x: bx + (j - 1) * 4, y: by, scale: 0.55 * tileScale(), angle: (j - 1) * 12, delay, duration: FLY, ease: "Cubic.out",
+            targets: t, x: rack.x, y: rack.y, scale: 0.45 * tileScale(), angle: turn + (j - 1) * 10, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => t.setVisible(true),
-            onComplete: () => t.destroy(),
+            onComplete: () => {
+              t.destroy();
+              dealt[p]! += 1;
+              fillRack(p);
+            },
           });
-          // Fade out on arrival so the stack doesn't cover the name badge.
+          // Fade out as it lands, so it melts into the rack.
           this.tweens.add({ targets: t, alpha: 0, delay: delay + FLY * 0.6, duration: FLY * 0.4 });
         }
       }

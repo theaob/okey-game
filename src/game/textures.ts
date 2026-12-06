@@ -211,6 +211,59 @@ export function tableKey(scene: Phaser.Scene, id: string): string {
   return key;
 }
 
+/** Wood colours for a rack: highlight, base, shade, deep. */
+export type RackWood = [string, string, string, string];
+export const CLASSIC_WOOD: RackWood = [PAL.woodHi, PAL.wood, PAL.woodShade, PAL.woodDeep];
+
+/** Opponent racks hold this many face-down tiles before they grow. */
+const OPP_CAP = 22;
+/** Width of one face-down tile on an opponent rack. */
+const OPP_PITCH = 6;
+
+/** Size of an opponent rack laid out across the screen (top seat); side seats swap w and h. */
+export const oppRackSize = (n: number) => ({ w: Math.max(OPP_CAP, n) * OPP_PITCH + 6, h: 16 });
+
+/**
+ * An opponent's rack seen from across the table: tile backs standing on a wooden
+ * ledge, centred. side "top" has the ledge at the bottom; "left" and "right" are
+ * turned so the ledge faces the middle of the table.
+ */
+export function oppRackKey(scene: Phaser.Scene, n: number, side: "top" | "left" | "right", wood: RackWood = CLASSIC_WOOD): string {
+  const key = `opp-rack-${n}-${side}-${wood.join("")}`;
+  if (scene.textures.exists(key)) return key;
+  const { w, h } = oppRackSize(n);
+  const [flat, fctx] = canvas(w, h);
+  const x0 = 3 + ((Math.max(OPP_CAP, n) - n) * OPP_PITCH) / 2;
+  for (let i = 0; i < n; i++) {
+    const x = x0 + i * OPP_PITCH;
+    rect(fctx, PAL.ink, x, 0, OPP_PITCH, 12);
+    rect(fctx, PAL.backTeal, x + 1, 1, OPP_PITCH - 2, 10);
+    rect(fctx, PAL.backTealHi, x + 1, 1, OPP_PITCH - 2, 1);
+    rect(fctx, PAL.backTealHi, x + 2, 4, 1, 1);
+    rect(fctx, PAL.backTealHi, x + 3, 7, 1, 1);
+  }
+  // Ledge in front of the tiles.
+  const [hi, base, shade, deep] = wood;
+  rect(fctx, PAL.ink, 0, 10, w, 6);
+  rect(fctx, PAL.ink, 1, 9, w - 2, 1);
+  rect(fctx, hi, 1, 10, w - 2, 1);
+  rect(fctx, base, 1, 11, w - 2, 2);
+  rect(fctx, shade, 1, 13, w - 2, 1);
+  rect(fctx, deep, 1, 14, w - 2, 1);
+  for (let gx = 8; gx < w - 12; gx += 23) rect(fctx, shade, gx, 11, 7, 1);
+  if (side === "top") {
+    scene.textures.addCanvas(key, flat);
+    return key;
+  }
+  // Quarter turns are pixel exact: left turns counter-clockwise, right clockwise.
+  const [cv, ctx] = canvas(h, w);
+  if (side === "left") ctx.setTransform(0, -1, 1, 0, 0, w);
+  else ctx.setTransform(0, 1, -1, 0, h, 0);
+  ctx.drawImage(flat, 0, 0);
+  scene.textures.addCanvas(key, cv);
+  return key;
+}
+
 /** Builds the shared textures once at boot. Skins and felts are drawn lazily. */
 export function buildTextures(scene: Phaser.Scene) {
   const tex = scene.textures;
