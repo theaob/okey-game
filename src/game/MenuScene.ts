@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { drawLogo } from "./logo";
+import { PLAYABLE_MODES } from "../core/match";
 import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
@@ -23,12 +24,14 @@ export class MenuScene extends Phaser.Scene {
     drawLogo(this, GAME_W / 2, 74, 154);
     htmlText(this, GAME_W / 2, 198, "Tile rummy with friends", { size: 11, color: PAL.ivory, weight: 700 });
     htmlText(this, GAME_W / 2, 216, "Single player", { size: 10, color: PAL.hint });
-    this.button(GAME_W / 2, 240, 220, "Okey 101 vs bots", () => this.scene.start("game", { mode: "101" }));
-    this.button(GAME_W / 2, 280, 220, "Classic vs bots", () => this.scene.start("game", { mode: "classic" }));
-    htmlText(this, GAME_W / 2, 320, "Multiplayer", { size: 10, color: PAL.hint });
-    this.button(GAME_W / 2, 344, 220, "Play online", () => this.scene.start("lobby"));
-    this.button(GAME_W / 2 - 56, 400, 106, "Shop", () => this.scene.start("shop"));
-    this.button(GAME_W / 2 + 56, 400, 106, "Daily +50", () => account.daily());
+    // One button per playable mode; with only classic it is a plain "Play vs bots".
+    const label = (m: string) => (PLAYABLE_MODES.length === 1 ? "Play vs bots" : m === "classic" ? "Classic vs bots" : "Okey 101 vs bots");
+    PLAYABLE_MODES.forEach((mode, i) => this.button(GAME_W / 2, 240 + i * 40, 220, label(mode), () => this.scene.start("game", { mode })));
+    const dy = (PLAYABLE_MODES.length - 2) * 40;
+    htmlText(this, GAME_W / 2, 320 + dy, "Multiplayer", { size: 10, color: PAL.hint });
+    this.button(GAME_W / 2, 344 + dy, 220, "Play online", () => this.scene.start("lobby"));
+    this.button(GAME_W / 2 - 56, 400 + dy, 106, "Shop", () => this.scene.start("shop"));
+    this.button(GAME_W / 2 + 56, 400 + dy, 106, "Daily +50", () => account.daily());
     htmlText(this, GAME_W / 2, 496, `v${__APP_VERSION__}`, { size: 8, color: PAL.hint, weight: 700, shadow: false });
 
     this.drawHeader();

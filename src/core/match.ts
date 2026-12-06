@@ -21,6 +21,13 @@ export type Action =
 
 export type GameMode = "101" | "classic";
 export const GAME_MODES: GameMode[] = ["101", "classic"];
+/**
+ * Modes players can pick right now. Okey 101 is parked: the engine and its
+ * tests stay, but menus, the lobby and the server only offer classic.
+ * Add "101" back here to bring it back.
+ */
+export const PLAYABLE_MODES: GameMode[] = ["classic"];
+export const DEFAULT_MODE: GameMode = "classic";
 
 const fail = (error: string): Result => ({ ok: false, error });
 
