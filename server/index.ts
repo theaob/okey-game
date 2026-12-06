@@ -36,4 +36,7 @@ wss.on("connection", (ws) => {
   ws.on("close", () => session.leave());
 });
 
-http.listen(PORT, () => console.log(`okey server listening on :${PORT}`));
+http.listen(PORT, () => {
+  console.log(`okey server listening on :${PORT}`);
+  console.log(ADMIN_TOKEN ? `admin endpoints on (key is ${ADMIN_TOKEN.length} characters)` : "admin endpoints off: ADMIN_TOKEN not set");
+});

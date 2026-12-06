@@ -108,8 +108,24 @@ on their own phone). Bots can't be reported, and each player can file at most
 20 reports a day.
 
 Reports are appended to `$DATA_DIR/reports.jsonl` and logged as `report: ...`
-lines. To review them over HTTP, set `ADMIN_TOKEN` on the server (the admin
-endpoints are off without it):
+lines. To review them, give the server an `ADMIN_TOKEN` (the admin endpoints
+answer 503 "admin is off" without it). Letters and digits avoid quoting trouble:
+
+```sh
+openssl rand -hex 24                          # make a key
+echo "ADMIN_TOKEN=<that key>" > .env          # next to docker-compose.yml
+docker compose pull && docker compose up -d
+docker compose logs okey-server | grep admin  # should say "admin endpoints on"
+```
+
+If the key has symbols: in `.env` wrap it in single quotes, and write any `$`
+as `$$` if you put it straight into `docker-compose.yml`.
+
+Then open the report list in a browser (URL-encode the key if it has symbols):
+
+    https://okey.onurbaykal.com/admin/reports?key=<ADMIN_TOKEN>
+
+or use curl with a header:
 
 ```sh
 # Reported players, most reported first, plus every report

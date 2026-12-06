@@ -8,5 +8,13 @@ services:
     environment:
       PORT: "8787"
       # Turns on /admin/reports etc. for reviewing reported nicknames (see README).
+      # Read from a .env file next to this one: ADMIN_TOKEN=<key>
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      DATA_DIR: /data
+    volumes:
+      # Profiles, reports and name bans; without this they're lost on every update.
+      - okey-data:/data
     restart: unless-stopped
+
+volumes:
+  okey-data:

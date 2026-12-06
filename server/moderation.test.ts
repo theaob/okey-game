@@ -98,12 +98,21 @@ describe("admin endpoints", () => {
 
   it("is off without ADMIN_TOKEN and needs the token when on", async () => {
     const { lobby, a } = table();
-    expect((await fetch(`${await serve(lobby)}/admin/reports`)).status).toBe(404);
+    expect((await fetch(`${await serve(lobby)}/admin/reports`)).status).toBe(503);
     server!.close();
-    const url = await serve(lobby, "secret123");
+    let url = await serve(lobby, "secret123");
     expect((await fetch(`${url}/admin/reports`)).status).toBe(401);
     expect((await fetch(`${url}/admin/reports`, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
     a.send({ t: "report", seat: 1 });
+    // A key with symbols works URL-encoded in ?key= (for browsers) as well as in the header.
+    server!.close();
+    const odd = "p@ss$w0rd&x=1#!";
+    const url2 = await serve(lobby, odd);
+    expect((await fetch(`${url2}/admin/reports?key=${encodeURIComponent(odd)}`)).status).toBe(200);
+    expect((await fetch(`${url2}/admin/reports`, { headers: { authorization: `Bearer ${odd}` } })).status).toBe(200);
+    expect((await fetch(`${url2}/admin/reports?key=wrong`)).status).toBe(401);
+    server!.close();
+    url = await serve(lobby, "secret123");
     const auth = { authorization: "Bearer secret123" };
     const body = await (await fetch(`${url}/admin/reports`, { headers: auth })).json();
     expect(body.players[0]).toMatchObject({ token: B, names: ["RUDE"], count: 1, reporters: 1, banned: false });
