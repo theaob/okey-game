@@ -3,7 +3,7 @@ import { GAME_MODES, GameMode, Match } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
-  BOT_DELAY_MS, ClientMsg, DROPPED_DELAY_MS, NEXT_ROUND_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
+  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, NEXT_ROUND_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
 import { ProfileStore } from "./profiles";
@@ -41,6 +41,8 @@ export class Room {
   match: Match | null = null;
   private timer: unknown = null;
   private deadline: number | null = null;
+  /** Clients watch the deal until then, so turns and bots wait for it. */
+  private dealUntil = 0;
 
   constructor(
     readonly code: string,
@@ -99,6 +101,7 @@ export class Room {
     for (let i = 0; i < PLAYERS; i++)
       if (!this.seats[i]) this.seats[i] = { token: `bot-${i}`, name: BOT_NAMES[b++]!, conn: null, bot: true };
     this.match = new Match(Math.floor(Math.random() * PLAYERS), undefined, this.mode);
+    this.dealUntil = this.timers.now() + DEAL_MS;
     this.schedule();
     this.broadcast();
     return null;
@@ -112,6 +115,7 @@ export class Room {
         return this.start(token);
       case "act": {
         if (!this.match) return "game not started";
+        if (this.timers.now() < this.dealUntil - DEAL_GRACE_MS) return "still dealing";
         let res;
         try {
           res = this.match.apply(seat, msg.action);
@@ -163,6 +167,7 @@ export class Room {
 
   private nextRound(): void {
     this.match!.startRound();
+    this.dealUntil = this.timers.now() + DEAL_MS;
     this.schedule();
     this.broadcast();
   }
@@ -181,8 +186,9 @@ export class Room {
     }
     const cur = m.round.current;
     const s = this.seats[cur]!;
-    const delay = s.bot ? BOT_DELAY_MS : !s.conn ? DROPPED_DELAY_MS : TURN_MS;
-    if (!s.bot && s.conn) this.deadline = this.timers.now() + TURN_MS;
+    const dealing = Math.max(0, this.dealUntil - this.timers.now());
+    const delay = dealing + (s.bot ? BOT_DELAY_MS : !s.conn ? DROPPED_DELAY_MS : TURN_MS);
+    if (!s.bot && s.conn) this.deadline = this.timers.now() + dealing + TURN_MS;
     this.timer = this.timers.set(() => {
       m.playBot(cur);
       this.schedule();
