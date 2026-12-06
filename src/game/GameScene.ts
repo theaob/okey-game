@@ -11,7 +11,7 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, labelWidth, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, labelWidth, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 
 const SLOTS = 15;
@@ -110,14 +110,15 @@ export class GameScene extends Phaser.Scene {
     this.status = this.add.image(GAME_W / 2, 498 + DY, labelTexture(this, " ")).setScale(1 / TEXT_RES);
     this.timerLabel = this.add.image(GAME_W / 2, 346 + DY, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
 
-    const pile = this.add.image(PILE_X, MID_Y, "tile-back").setInteractive({
-      hitArea: new Phaser.Geom.Rectangle(-8, -8, TILE_W + 16, TILE_H + 16),
+    const TR = TEXT_RES; // tile textures are hi-res: hit areas are in texture pixels
+    const pile = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setInteractive({
+      hitArea: new Phaser.Geom.Rectangle(-8 * TR, -8 * TR, (TILE_W + 16) * TR, (TILE_H + 16) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });
     pile.on("pointerup", () => this.myTurn("draw") && this.ctl.act({ type: "drawPile" }));
-    this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setInteractive({
-      hitArea: new Phaser.Geom.Rectangle(-6, -6, TILE_W + 12, TILE_H + 12),
+    this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setScale(tileScale()).setInteractive({
+      hitArea: new Phaser.Geom.Rectangle(-6 * TR, -6 * TR, (TILE_W + 12) * TR, (TILE_H + 12) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });
@@ -360,7 +361,7 @@ export class GameScene extends Phaser.Scene {
       let s = this.sprites.get(id);
       const [x, y] = this.slotPos(i);
       if (!s) {
-        s = this.add.image(x, y - 12, tileKey(t.color, t.value, t.falseJoker)).setOrigin(0) as TileSprite;
+        s = this.add.image(x, y - 12, tileKey(t.color, t.value, t.falseJoker)).setOrigin(0).setScale(tileScale()) as TileSprite;
         s.tileId = id;
         s.setInteractive({ draggable: true, useHandCursor: true });
         this.sprites.set(id, s);
@@ -437,7 +438,7 @@ export class GameScene extends Phaser.Scene {
       const top = pile.at(-1);
       add(this.add.rectangle(x, y, TILE_W + 4, TILE_H + 4, 0x000000, 0.18));
       if (top) {
-        const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)));
+        const img = add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)).setScale(tileScale()));
         if (p === this.leftOf(v.seat)) {
           img.setInteractive({
             hitArea: new Phaser.Geom.Rectangle(-8, -8, TILE_W + 16, TILE_H + 16),
@@ -472,7 +473,7 @@ export class GameScene extends Phaser.Scene {
         x = TABLE.x;
         y += MINI_H + 4;
       }
-      m.tiles.forEach((t, i) => add(this.add.image(x + i * MINI_W, y, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0)));
+      m.tiles.forEach((t, i) => add(this.add.image(x + i * MINI_W, y, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(tileScale())));
       add(this.add.rectangle(x + w / 2, y + MINI_H + 1, w - 2, 1, ownerColor[this.rel(m.owner)]!, 0.8));
       this.meldBounds.push({ x, y, w, h: MINI_H });
       x += w + 6;
@@ -561,9 +562,9 @@ export class GameScene extends Phaser.Scene {
           });
         } else {
           const [bx, by] = SEAT[this.rel(p)]!.badge;
-          const t = this.add.image(PILE_X, MID_Y, "tile-back").setDepth(30).setVisible(false);
+          const t = this.add.image(PILE_X, MID_Y, "tile-back").setScale(tileScale()).setDepth(30).setVisible(false);
           this.tweens.add({
-            targets: t, x: bx + (j - 1) * 4, y: by, scale: 0.55, angle: (j - 1) * 12, delay, duration: FLY, ease: "Cubic.out",
+            targets: t, x: bx + (j - 1) * 4, y: by, scale: 0.55 * tileScale(), angle: (j - 1) * 12, delay, duration: FLY, ease: "Cubic.out",
             onStart: () => t.setVisible(true),
             onComplete: () => t.destroy(),
           });
@@ -581,7 +582,7 @@ export class GameScene extends Phaser.Scene {
         targets: img, scaleX: 0, x: x0 + half, delay, duration: FLIP / 2, ease: "Sine.in",
         onComplete: () => {
           img.setTexture(face);
-          this.tweens.add({ targets: img, scaleX: 1, x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
+          this.tweens.add({ targets: img, scaleX: tileScale(), x: x0, duration: FLIP / 2, ease: "Sine.out", onComplete: done });
         },
       });
     };
@@ -595,7 +596,7 @@ export class GameScene extends Phaser.Scene {
   private endDeal() {
     if (!this.dealing) return;
     this.dealing = false;
-    for (const s of this.sprites.values()) s.setScale(1).setInteractive().setDepth(10);
+    for (const s of this.sprites.values()) s.setScale(tileScale()).setInteractive().setDepth(10);
     const v = this.pending ?? this.v;
     this.pending = null;
     this.update_(v);
@@ -694,7 +695,7 @@ export class GameScene extends Phaser.Scene {
       let x = GAME_W / 2 - (w * k) / 2;
       for (const gr of f.groups) {
         for (const t of gr) {
-          g.push(this.add.image(x, 182, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(k).setDepth(D + 2));
+          g.push(this.add.image(x, 182, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(k * tileScale()).setDepth(D + 2));
           x += MINI_W * k;
         }
         x += gap * k;

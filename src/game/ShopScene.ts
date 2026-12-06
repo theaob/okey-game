@@ -3,7 +3,7 @@ import { COSMETICS, CosmeticItem, isEarned, levelFor, owns } from "../core/econo
 import { account } from "./account";
 import { PAL, hex } from "./palette";
 import { CoinOffer, buyCoinPack, coinOffers } from "./store";
-import { GAME_W, TABLES, ensureTileSkin, panelTexture, tableKey, tileKey, useTileSkin } from "./textures";
+import { GAME_W, TABLES, ensureTileSkin, panelTexture, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { centerOnTallScreens, makeButton, makeLabel, topY, fitCamera } from "./ui";
 
 type Tab = "tile" | "table" | "coins";
@@ -64,8 +64,8 @@ export class ShopScene extends Phaser.Scene {
     // Preview.
     if (item.kind === "tile") {
       const skin = ensureTileSkin(this, item.id);
-      this.keep(this.add.image(30, y, tileKey(0, 7, false, false, skin)));
-      this.keep(this.add.image(48, y, tileKey(2, 12, false, false, skin)));
+      this.keep(this.add.image(30, y, tileKey(0, 7, false, false, skin)).setScale(tileScale()));
+      this.keep(this.add.image(48, y, tileKey(2, 12, false, false, skin)).setScale(tileScale()));
     } else {
       const [hi, base, shade] = TABLES[item.id]!;
       this.keep(this.add.rectangle(39, y, 34, 30, hex(shade)).setStrokeStyle(1, 0x1b1424));

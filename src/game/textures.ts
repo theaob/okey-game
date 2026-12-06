@@ -1,12 +1,14 @@
 import Phaser from "phaser";
 import { PAL, TILE_INK } from "./palette";
 import { drawBigNumber } from "./pixelfont";
-import { UI_FONT, fontWeight } from "./fonts";
+import { UI_FONT, fontWeight, tileFont } from "./fonts";
 
 export const TILE_W = 16;
 export const TILE_H = 22;
 export const MINI_W = 14;
 export const MINI_H = 19;
+/** Tile textures are drawn at TEXT_RES; show them at this scale. */
+export const tileScale = () => 1 / TEXT_RES;
 export const GAME_W = 288;
 /** Design height; the real height grows with taller phones (see fitGameHeight). */
 export const BASE_H = 512;
@@ -134,31 +136,59 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
     const thick = mini ? 3 : 4;
     const faces: [number, number, boolean][] = [[0, 0, true]];
     for (let c = 0; c < 4; c++) for (let v = 1; v <= 13; v++) faces.push([c, v, false]);
+    const R = TEXT_RES;
     for (const [c, v, joker] of faces) {
       const [cv, ctx] = canvas(w + 1, h + 1);
       rect(ctx, "rgba(27,20,36,0.35)", 2, 2, w - 1, h - 1); // drop shadow
       celBlock(ctx, 0, 0, w, h, hi, base, shade, deep, thick);
       const faceH = h - thick;
+      const font = tileFont(1);
+      let paintNumber: ((hc: CanvasRenderingContext2D) => void) | null = null;
       if (joker) {
         star(ctx, Math.floor(w / 2), Math.floor(faceH / 2), PAL.gold, PAL.goldShade);
       } else {
         const [ink, inkShade] = def.ink?.[c] ?? TILE_INK[c]!;
         const s = String(v);
-        if (mini) {
-          // Same bold digits as the rack, without the pip, so table melds stay readable.
+        if (!font) {
+          // Pixel digits (the original look).
           const x = Math.floor((w - (s.length * 6 - 1)) / 2);
           drawBigNumber(ctx, v, x, 4, inkShade);
           drawBigNumber(ctx, v, x, 3, ink);
+          if (!mini) {
+            rect(ctx, inkShade, 6, 15, 4, 2);
+            rect(ctx, ink, 6, 14, 4, 2);
+          }
         } else {
-          const tw = s.length * 6 - 1;
-          const x = Math.floor((w - tw) / 2);
-          drawBigNumber(ctx, v, x, 4, inkShade);
-          drawBigNumber(ctx, v, x, 3, ink);
-          rect(ctx, inkShade, 6, 15, 4, 2);
-          rect(ctx, ink, 6, 14, 4, 2);
+          if (!mini) {
+            rect(ctx, inkShade, 6, 15, 4, 2);
+            rect(ctx, ink, 6, 14, 4, 2);
+          }
+          // Smooth number drawn at full resolution over the upscaled pixel body.
+          paintNumber = (hc) => {
+            const px = mini ? 12 : 12.5;
+            hc.font = tileFont(px * R)!;
+            hc.textAlign = "center";
+            hc.textBaseline = "alphabetic";
+            const maxW = (w - 3) * R;
+            const tw = hc.measureText(s).width;
+            const sx = tw > maxW ? maxW / tw : 1; // squeeze two digits to fit
+            const cx = (w / 2) * R;
+            const base = (mini ? 12.5 : 11.5) * R;
+            hc.save();
+            hc.translate(cx, base);
+            hc.scale(sx, 1);
+            hc.fillStyle = inkShade;
+            hc.fillText(s, 0, R * 0.8);
+            hc.fillStyle = ink;
+            hc.fillText(s, 0, 0);
+            hc.restore();
+          };
         }
       }
-      tex.addCanvas(tileKey(c, v, joker, mini, skin), cv);
+      const [big, bctx] = canvas((w + 1) * R, (h + 1) * R);
+      bctx.drawImage(cv, 0, 0, (w + 1) * R, (h + 1) * R);
+      paintNumber?.(bctx);
+      addHiRes(scene, tileKey(c, v, joker, mini, skin), big);
     }
   }
 }
@@ -204,7 +234,7 @@ export function buildTextures(scene: Phaser.Scene) {
     rect(ctx, "rgba(27,20,36,0.35)", 2, 2, TILE_W - 1, TILE_H - 1);
     celBlock(ctx, 0, 0, TILE_W, TILE_H, PAL.backTealHi, PAL.backTeal, PAL.backTealShade, PAL.ink, 4);
     for (let yy = 4; yy < 15; yy += 3) for (let xx = 4; xx < 13; xx += 3) rect(ctx, PAL.backTealHi, xx, yy, 1, 1);
-    tex.addCanvas("tile-back", cv);
+    addHiRes(scene, "tile-back", upscale(cv));
   }
 
   // Okey marker (small gold corner star).
@@ -282,6 +312,13 @@ function paintText(ctx: CanvasRenderingContext2D, s: string, cx: number, cy: num
   ctx.fillStyle = color;
   ctx.fillText(s, cx, cy);
   ctx.restore();
+}
+
+/** Nearest-neighbour upscale of a 1x pixel canvas to TEXT_RES. */
+function upscale(src: HTMLCanvasElement): HTMLCanvasElement {
+  const [cv, ctx] = canvas(src.width * TEXT_RES, src.height * TEXT_RES);
+  ctx.drawImage(src, 0, 0, cv.width, cv.height);
+  return cv;
 }
 
 /** Upload a hi-res canvas as a smooth (linear filtered) texture. */
