@@ -156,8 +156,14 @@ export class GameScene extends Phaser.Scene {
   /** The taken tile following your finger while you drag it off the discard. */
   private takeGhost: Phaser.GameObjects.Image | null = null;
   private takeStart: { x: number; y: number } | null = null;
+  /** Where the tile being taken comes from: the last discard, or the draw pile (face down). */
+  private takeFrom: "discard" | "pile" = "discard";
+  /** Outline on the rack slot a dragged tile would land in. */
+  private slotHint!: Phaser.GameObjects.Rectangle;
   /** Rack slot a dragged-in tile should land in. */
   private wantSlot: number | null = null;
+  /** A tile drawn from the pile arrives face down and flips up once it's in the rack. */
+  private revealNext = false;
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -226,6 +232,7 @@ export class GameScene extends Phaser.Scene {
     this.takeGhost = null;
     this.takeStart = null;
     this.wantSlot = null;
+    this.revealNext = false;
   }
 
   create() {
@@ -258,11 +265,8 @@ export class GameScene extends Phaser.Scene {
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });
-    pile.on("pointerup", () => {
-      if (!this.myTurn("draw")) return;
-      this.wantSlot = null;
-      this.ctl.act({ type: "drawPile" });
-    });
+    // Tap the pile to draw, or drag its top tile (still face down) into the rack.
+    pile.on("pointerdown", (p: Phaser.Input.Pointer) => this.startTake(p, "pile"));
     this.indicatorImg = this.add.image(INDICATOR_X, MID_Y, "tile-back").setScale(bigScale()).setInteractive({
       hitArea: new Phaser.Geom.Rectangle(-6 * TR, -6 * TR, (TILE_W + 12) * TR, (TILE_H + 12) * TR),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
@@ -274,9 +278,14 @@ export class GameScene extends Phaser.Scene {
     // Tap it, or drag the tile down into your rack.
     const tz = takeZoneRect();
     this.takeZone = this.add.zone(tz.x, tz.y, tz.w, tz.h).setOrigin(0).setDepth(6).setInteractive({ useHandCursor: true });
-    this.takeZone.on("pointerdown", (p: Phaser.Input.Pointer) => this.startTake(p));
+    this.takeZone.on("pointerdown", (p: Phaser.Input.Pointer) => this.startTake(p, "discard"));
+    this.slotHint = this.add.rectangle(0, 0, TILE_W + 2, TILE_H + 2).setOrigin(0).setStrokeStyle(2, 0xf4c542).setDepth(99).setVisible(false);
     this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
-      if (this.takeGhost) this.takeGhost.setPosition(p.worldX, p.worldY - 10);
+      if (!this.takeGhost) return;
+      this.takeGhost.setPosition(p.worldX, p.worldY - 10);
+      const slot = this.slotUnder(p);
+      this.slotHint.setVisible(slot !== null);
+      if (slot !== null) this.slotHint.setPosition(...this.slotPos(slot)).setPosition(this.slotHint.x - 1, this.slotHint.y - 1);
     });
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => this.endTake(p));
     this.input.on("gameout", () => this.cancelTake());
@@ -376,19 +385,27 @@ export class GameScene extends Phaser.Scene {
     return v ? v.discards[this.leftOf(v.seat)]!.at(-1) : undefined;
   }
 
-  private startTake(p: Phaser.Input.Pointer) {
+  private startTake(p: Phaser.Input.Pointer, from: "discard" | "pile") {
     this.takeStart = { x: p.worldX, y: p.worldY };
-    const top = this.takeable();
-    if (!top || !this.myTurn("draw")) return;
+    this.takeFrom = from;
+    if (!this.myTurn("draw")) return;
+    // The pile's tile stays face down until it's in your rack.
+    let key = "tile-back";
+    if (from === "discard") {
+      const top = this.takeable();
+      if (!top) return;
+      key = tileKey(top.color, top.value, top.falseJoker);
+    } else if (!this.v.pileCount) return;
     this.takeGhost?.destroy();
     this.takeGhost = this.add
-      .image(p.worldX, p.worldY - 10, tileKey(top.color, top.value, top.falseJoker))
+      .image(p.worldX, p.worldY - 10, key)
       .setScale(bigScale() * 1.1)
       .setDepth(100)
       .setAlpha(0.9);
   }
 
   private cancelTake() {
+    this.slotHint?.setVisible(false);
     this.takeGhost?.destroy();
     this.takeGhost = null;
     this.takeStart = null;
@@ -399,19 +416,31 @@ export class GameScene extends Phaser.Scene {
     if (!start) return;
     const dragged = this.takeGhost !== null;
     this.cancelTake();
+    const take = () => (this.takeFrom === "pile" ? this.onDrawPile() : this.onTakeDiscard());
     const moved = Math.hypot(p.worldX - start.x, p.worldY - start.y);
-    if (moved < 16) return this.onTakeDiscard(); // a tap (fingers wobble a bit)
+    this.wantSlot = null;
+    if (moved < 16) return take(); // a tap (fingers wobble a bit)
     if (!dragged) return;
     // Dragged back up into the middle of the table: changed your mind.
     if (p.worldY < MID_Y - 8 && p.worldY < RACK_Y - 60) return;
     // Dropped on the rack: put it in the slot under your finger.
-    this.wantSlot = null;
-    if (p.worldY > RACK_Y - 20) {
-      const row = p.worldY < (ROW_Y[0]! + ROW_Y[1]! + TILE_H) / 2 ? 0 : 1;
-      const col = Phaser.Math.Clamp(Math.round((p.worldX - TILE_W / 2 - SLOT_X0) / SLOT_DX), 0, SLOTS - 1);
-      this.wantSlot = row * SLOTS + col;
-    }
-    this.onTakeDiscard();
+    this.wantSlot = this.slotUnder(p);
+    take();
+  }
+
+  /** The rack slot under a finger, or null when it's not over the rack. */
+  private slotUnder(p: Phaser.Input.Pointer): number | null {
+    if (p.worldY <= RACK_Y - 20) return null;
+    const row = p.worldY < (ROW_Y[0]! + ROW_Y[1]! + TILE_H) / 2 ? 0 : 1;
+    const col = Phaser.Math.Clamp(Math.round((p.worldX - TILE_W / 2 - SLOT_X0) / SLOT_DX), 0, SLOTS - 1);
+    return row * SLOTS + col;
+  }
+
+  private onDrawPile() {
+    if (!this.myTurn("draw")) return;
+    // The server only tells us the tile once we ask for it, i.e. once it's placed.
+    this.revealNext = true;
+    this.ctl.act({ type: "drawPile" });
   }
 
   private onOpenOrLay() {
@@ -760,7 +789,7 @@ export class GameScene extends Phaser.Scene {
       if (this.dealing) msg = "Dealing…";
       else if (v.phase === "roundOver") msg = "Round over";
       else if (v.current !== v.seat) msg = `${short(v.names[v.current]!)} is playing`;
-      else if (v.phase === "draw") msg = this.takeable() ? "Draw: tap pile or Take" : "Draw: tap the pile";
+      else if (v.phase === "draw") msg = this.takeable() ? "Draw: drag a tile to your rack" : "Draw: drag or tap the pile";
       else if (v.mustPlayId !== null) msg = "Play the taken tile or tap it";
       else if (this.classic && v.canShowIndicator) msg = "Tap the indicator to show it";
       else msg = "Drag a tile to drop it";
@@ -903,13 +932,17 @@ export class GameScene extends Phaser.Scene {
       sfx.score(false);
     }
 
-    // A drawn tile drops into the rack with a bounce.
+    // A drawn tile drops into the rack with a bounce; one from the pile flips face up.
     for (const id of this.tiles.keys()) {
       if (prev.myRack.some((t) => t.id === id)) continue;
       const s = this.sprites.get(id);
-      if (s) this.juice.bump(s, 1.2);
+      if (s) {
+        if (this.revealNext) this.juice.flipIn(s, "tile-back");
+        this.juice.bump(s, 1.2);
+      }
       sfx.draw();
     }
+    this.revealNext = false;
 
     // Your turn: a soft chime and a nudge on the status line.
     if (v.current === v.seat && prev.current !== v.seat && v.phase !== "roundOver") {
