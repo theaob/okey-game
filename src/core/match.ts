@@ -17,7 +17,9 @@ export type Action =
   /** Classic: discard id and go out with the other 14 tiles. */
   | { type: "finish"; id: number }
   /** Classic: show a tile matching the indicator on your first turn. */
-  | { type: "showIndicator" };
+  | { type: "showIndicator" }
+  /** Classic: announce going for seven pairs, which lets you look through the discards. */
+  | { type: "declarePairs" };
 
 export type GameMode = "101" | "classic";
 export const GAME_MODES: GameMode[] = ["101", "classic"];
@@ -145,6 +147,9 @@ export class Match {
         break;
       case "showIndicator":
         res = r.showIndicator(seat);
+        break;
+      case "declarePairs":
+        res = r.declarePairs(seat);
         break;
       case "discard":
         res = t ? r.discard(seat, t) : fail("tile not in rack");

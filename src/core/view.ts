@@ -24,7 +24,13 @@ export interface TableView {
   mustPlayId: number | null;
   myRack: Tile[];
   rackCounts: number[];
+  /**
+   * Discard piles, oldest first. In classic only the top tile of each pile is
+   * sent unless this seat declared pairs (or the round is over); discardCounts
+   * always has the real pile sizes.
+   */
   discards: Tile[][];
+  discardCounts: number[];
   opened: boolean[];
   openedWithPairs: boolean[];
   tableMelds: TableMeld[];
@@ -40,6 +46,10 @@ export interface TableView {
   shownIndicator: boolean[];
   /** Classic: this seat may show its indicator tile now. */
   canShowIndicator: boolean;
+  /** Classic: seats that announced they're going for seven pairs. */
+  declaredPairs: boolean[];
+  /** Classic: discards holds every tile thrown, so this seat can look back through them. */
+  seesDiscards: boolean;
 }
 
 export interface SeatInfo {
@@ -63,6 +73,8 @@ export interface MatchInfo {
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: SeatInfo, match: MatchInfo): TableView {
+  const classic = r instanceof ClassicRound;
+  const sees = !classic || r.canSeeDiscards(seat);
   return {
     seat,
     names: [...seats.names],
@@ -79,12 +91,15 @@ export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: Sea
     mustPlayId: r.mustPlay?.id ?? null,
     myRack: clone(r.racks[seat]!),
     rackCounts: r.racks.map((x) => x.length),
-    discards: clone(r.discards),
+    discards: clone(sees ? r.discards : r.discards.map((d) => d.slice(-1))),
+    discardCounts: r.discards.map((d) => d.length),
     opened: [...r.opened],
     openedWithPairs: [...r.openedWithPairs],
     tableMelds: clone(r.tableMelds),
     finish: r instanceof ClassicRound && r.finish ? clone(r.finish) : null,
     shownIndicator: r instanceof ClassicRound ? [...r.shownIndicator] : r.racks.map(() => false),
     canShowIndicator: r instanceof ClassicRound && r.current === seat && !!r.indicatorTile(seat),
+    declaredPairs: classic ? [...r.declaredPairs] : r.racks.map(() => false),
+    seesDiscards: classic && sees,
   };
 }
