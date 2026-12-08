@@ -32,6 +32,8 @@ type Puppet = {
   held: boolean;
   hover: boolean;
   phase: number;
+  /** A flip in progress: shows `back` for the first half, then turns to the face. */
+  flip?: { back: string; start: number; ms: number };
 };
 
 /**
@@ -89,6 +91,12 @@ export class TileJuice {
     this.sync(pp, 0);
   }
 
+  /** Turn a tile over in place: it starts showing `back` and flips to its own face. */
+  flipIn(sprite: Img, back: string, ms = 260) {
+    const pp = this.puppets.get(sprite);
+    if (pp) pp.flip = { back, start: this.scene.time.now, ms };
+  }
+
   /** Give an attached tile a kick, e.g. when it arrives in the rack. */
   bump(sprite: Img, amount = 1) {
     const pp = this.puppets.get(sprite);
@@ -138,11 +146,23 @@ export class TileJuice {
       pp.y = ty;
     }
     const sq = Phaser.Math.Clamp(pp.sq, -0.35, 0.35);
-    const sx = sprite.scaleX * (1 + pp.lift * 0.14 + sq);
+    let sx = sprite.scaleX * (1 + pp.lift * 0.14 + sq);
     const sy = sprite.scaleY * (1 + pp.lift * 0.14 - sq);
-    if (vis.texture.key !== sprite.texture.key) {
-      vis.setTexture(sprite.texture.key);
-      shadow.setTexture(sprite.texture.key);
+    let key = sprite.texture.key;
+    let faceUp: boolean | null = null;
+    if (pp.flip) {
+      faceUp = true;
+      const t = (this.scene.time.now - pp.flip.start) / pp.flip.ms;
+      if (t >= 1) pp.flip = undefined;
+      else {
+        faceUp = t >= 0.5;
+        if (!faceUp) key = pp.flip.back;
+        sx *= Math.max(0.04, Math.abs(Math.cos(Math.max(0, t) * Math.PI)));
+      }
+    }
+    if (vis.texture.key !== key) {
+      vis.setTexture(key);
+      shadow.setTexture(key);
     }
     vis.setPosition(pp.x, pp.y).setScale(sx, sy).setRotation(pp.rot).setVisible(sprite.visible).setDepth(sprite.depth + (dragging ? 50 : 0));
     shadow
@@ -154,6 +174,7 @@ export class TileJuice {
       .setDepth(vis.depth - 0.5);
     const mark = sprite.getData("mark") as Img | undefined;
     if (mark) {
+      if (faceUp !== null) mark.setVisible(faceUp);
       const c = Math.cos(pp.rot);
       const s = Math.sin(pp.rot);
       const ox = (TILE_W / 2 - 5) * (sx / (sprite.scaleX || 1));
