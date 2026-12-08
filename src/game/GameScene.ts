@@ -174,6 +174,12 @@ export class GameScene extends Phaser.Scene {
   private rackHint!: Phaser.GameObjects.Rectangle;
   /** True while a winner's flip plays: the rack still shows its back, the scores wait. */
   private flipping = false;
+  /** Gold outline on your discard spot while you hold a rack tile in the discard phase. */
+  private dropGlow!: Phaser.GameObjects.Rectangle;
+  /** Recent finger positions while dragging a rack tile, to tell a fling from a drop. */
+  private dragTrail: { x: number; y: number; t: number }[] = [];
+  /** A tile you just threw: flies from here onto your discard once the table updates. */
+  private thrown: { x: number; y: number; key: string; at: number } | null = null;
 
   private get classic() {
     return this.v?.mode === "classic";
@@ -307,18 +313,41 @@ export class GameScene extends Phaser.Scene {
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => this.endTake(p));
     this.input.on("gameout", () => this.cancelTake());
 
-    this.input.on("dragstart", (_p: Phaser.Input.Pointer, obj: TileSprite) => obj.setDepth(100));
+    // Holding a rack tile on your discard turn: the discard spot glows, brighter under your finger.
+    const [myDx, myDy] = SEAT[0].discard;
+    this.dropGlow = this.add
+      .rectangle(myDx, myDy, TILE_W * BIG + 8, TILE_H * BIG + 8, 0xf4c542, 0)
+      .setStrokeStyle(2, 0xf4c542)
+      .setDepth(9)
+      .setVisible(false);
+    this.input.on("dragstart", (p: Phaser.Input.Pointer, obj: TileSprite) => {
+      obj.setDepth(100);
+      this.dragTrail = [{ x: p.worldX, y: p.worldY, t: this.time.now }];
+      if (!this.myTurn("discard")) return;
+      this.tweens.killTweensOf(this.dropGlow);
+      this.dropGlow.setVisible(true).setAlpha(1).setScale(1).setFillStyle(0xf4c542, 0);
+      this.tweens.add({ targets: this.dropGlow, alpha: 0.35, duration: 380, yoyo: true, repeat: -1 });
+    });
     this.events.once("shutdown", () => (this.dealing = false));
     this.events.once("shutdown", () => (this.flipping = false));
     this.rackHint = this.add.rectangle(0, 0, 10, 10).setStrokeStyle(2, 0xf4c542).setDepth(99).setVisible(false);
-    this.input.on("drag", (_p: Phaser.Input.Pointer, obj: TileSprite, x: number, y: number) => {
+    this.input.on("drag", (p: Phaser.Input.Pointer, obj: TileSprite, x: number, y: number) => {
       obj.setPosition(x, y);
       this.moveMark(obj);
       this.markRackUnder(obj);
+      const now = this.time.now;
+      this.dragTrail.push({ x: p.worldX, y: p.worldY, t: now });
+      while (this.dragTrail.length > 1 && now - this.dragTrail[0]!.t > 150) this.dragTrail.shift();
+      if (this.dropGlow.visible) {
+        const over = this.overDiscard(p.worldX, p.worldY, obj);
+        this.dropGlow.setFillStyle(0xf4c542, over ? 0.28 : 0).setScale(over ? 1.12 : 1);
+      }
     });
-    this.input.on("dragend", (_p: Phaser.Input.Pointer, obj: TileSprite) => {
+    this.input.on("dragend", (p: Phaser.Input.Pointer, obj: TileSprite) => {
+      this.tweens.killTweensOf(this.dropGlow);
+      this.dropGlow.setVisible(false);
       this.rackHint.setVisible(false);
-      this.onDrop(obj);
+      this.onDrop(obj, p);
     });
 
     this.ctl.onUpdate = (v) => this.update_(v);
@@ -515,26 +544,71 @@ export class GameScene extends Phaser.Scene {
     } else for (const g of v.openedWithPairs[v.seat] ? pairs : melds) this.ctl.act({ type: "playMeld", ids: ids(g) });
   }
 
-  private onDrop(obj: TileSprite) {
+  /** Is a held tile (or the finger holding it) over your discard spot? Forgiving on purpose. */
+  private overDiscard(px: number, py: number, obj: TileSprite) {
+    const [dx, dy] = SEAT[0].discard;
+    const hw = (TILE_W * BIG) / 2 + 10;
+    const hh = (TILE_H * BIG) / 2 + 10;
+    const inside = (x: number, y: number) => Math.abs(x - dx) < hw && Math.abs(y - dy) < hh;
+    return inside(px, py) || inside(obj.x + TILE_W / 2, obj.y + TILE_H / 2);
+  }
+
+  /**
+   * A flick out of the rack towards your discard spot: released above the rack,
+   * moving fast, and heading (roughly) at the spot. Slow drops don't count.
+   */
+  private isFling(px: number, py: number) {
+    const now = this.time.now;
+    const last = this.dragTrail.at(-1);
+    // Only the last moment counts: a pause before letting go is a drop, not a throw.
+    const trail = last && now - last.t < 90 ? this.dragTrail.filter((q) => last.t - q.t <= 110) : [];
+    if (last && (last.x !== px || last.y !== py)) trail.push({ x: px, y: py, t: now });
+    this.dragTrail = [];
+    if (py > RACK_Y - 2 || trail.length < 2) return false;
+    const a = trail[0]!;
+    const b = trail.at(-1)!;
+    const dt = Math.max(16, b.t - a.t) / 1000;
+    const vx = (b.x - a.x) / dt;
+    const vy = (b.y - a.y) / dt;
+    const speed = Math.hypot(vx, vy);
+    if (speed < 300) return false;
+    const [dx, dy] = SEAT[0].discard;
+    const tx = dx - px;
+    const ty = dy - py;
+    const dist = Math.hypot(tx, ty);
+    if (dist > 220) return false;
+    if (dist < 8) return true;
+    // Within about 35 degrees of the spot.
+    return (vx * tx + vy * ty) / (speed * dist) > 0.82;
+  }
+
+  private onDrop(obj: TileSprite, p?: Phaser.Input.Pointer) {
     const v = this.v;
     const id = obj.tileId;
     const cx = obj.x + TILE_W / 2;
     const cy = obj.y + TILE_H / 2;
     obj.setDepth(10);
 
-    const [dx, dy] = SEAT[0].discard;
-    if (Math.abs(cx - dx) < 22 && Math.abs(cy - dy) < 26) {
-      if (this.myTurn("discard")) return this.ctl.act({ type: "discard", id });
-      this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
-      return this.layoutRack();
-    }
-
+    const px = p?.worldX ?? cx;
+    const py = p?.worldY ?? cy;
+    const over = this.overDiscard(px, py, obj);
     // Classic: drop your last tile on someone's rack to flip it over and go out.
-    const target = this.classic ? this.rackUnder(cx, cy) : undefined;
+    // Checked before a fling, so a quick drag onto a rack isn't taken as a throw.
+    const target = this.classic && !over ? this.rackUnder(cx, cy) : undefined;
     if (target !== undefined) {
+      this.dragTrail = [];
       if (!this.myTurn("discard")) this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
       else if (!this.finishesWith(id)) this.say("Your hand isn't complete yet", PAL.danger, true);
       else return this.ctl.act({ type: "finish", id, flip: target });
+      return this.layoutRack();
+    }
+    if (over || (this.myTurn("discard") && this.isFling(px, py))) {
+      if (this.myTurn("discard")) {
+        const t = this.tiles.get(id);
+        if (t) this.thrown = { x: cx, y: cy, key: tileKey(t.color, t.value, t.falseJoker), at: this.time.now };
+        return this.ctl.act({ type: "discard", id });
+      }
+      this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
       return this.layoutRack();
     }
 
@@ -805,7 +879,7 @@ export class GameScene extends Phaser.Scene {
         if (beside) lbl.setOrigin(x < CX ? 0 : 1, 0.5);
       }
     }
-    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], "Drop", PAL.hint, 1).setOrigin(0, 0.5));
+    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], "Drop", this.myTurn("discard") ? PAL.gold : PAL.hint, 1).setOrigin(0, 0.5));
     // Your turn to draw: both choices glow so it's clear you can take the discard.
     const canTake = this.myTurn("draw") && !!this.takeable();
     this.takeZone.input!.enabled = !!this.takeable() && this.myTurn();
@@ -935,6 +1009,33 @@ export class GameScene extends Phaser.Scene {
       if (v.discardCounts[p]! <= prev.discardCounts[p]!) continue;
       const [x, y] = SEAT[this.rel(p)]!.discard;
       const top = this.drawnAt(x, y).find((o) => o.texture.key.startsWith("tile"));
+      // A tile you threw flies from where you let go and lands on the pile.
+      const thrown = p === v.seat && this.thrown && this.time.now - this.thrown.at < 1500 ? this.thrown : null;
+      if (p === v.seat) this.thrown = null;
+      if (thrown && top) {
+        const ms = Phaser.Math.Clamp(Math.hypot(x - thrown.x, y - thrown.y) * 1.3, 90, 200);
+        top.setVisible(false);
+        const fly = this.add.image(thrown.x, thrown.y, thrown.key).setScale(tileScale() * 1.15).setDepth(60);
+        this.tweens.add({
+          targets: fly,
+          x,
+          y,
+          scale: bigScale(),
+          angle: { from: x > thrown.x ? -14 : 14, to: 0 },
+          duration: ms,
+          ease: "Quad.in",
+          onComplete: () => {
+            fly.destroy();
+            if (!top.active) return;
+            top.setVisible(true);
+            popIn(this, top, 0, 0.9);
+            sfx.slap(true);
+            burst(this, x, y + 8, [0xfffaf0, 0xdcc8a0, 0xf4c542], 9, 55);
+            shake(this, 0.8);
+          },
+        });
+        continue;
+      }
       if (top) popIn(this, top, 0, 0.6);
       this.time.delayedCall(90, () => {
         sfx.slap(p === v.seat);
