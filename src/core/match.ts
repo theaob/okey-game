@@ -14,8 +14,8 @@ export type Action =
   | { type: "playMeld"; ids: number[] }
   | { type: "addToMeld"; id: number; meld: number; atEnd: boolean }
   | { type: "discard"; id: number }
-  /** Classic: discard id and go out with the other 14 tiles. */
-  | { type: "finish"; id: number }
+  /** Classic: discard id and go out with the other 14 tiles, maybe flipping seat flip's rack. */
+  | { type: "finish"; id: number; flip?: number }
   /** Classic: show a tile matching the indicator on your first turn. */
   | { type: "showIndicator" }
   /** Classic: announce going for seven pairs, which lets you look through the discards. */
@@ -155,7 +155,7 @@ export class Match {
         res = t ? r.discard(seat, t) : fail("tile not in rack");
         break;
       case "finish":
-        res = t ? r.finishWith(seat, t) : fail("tile not in rack");
+        res = t ? r.finishWith(seat, t, a.flip) : fail("tile not in rack");
         break;
       default:
         return fail("not in classic okey");

@@ -228,7 +228,9 @@ export function popText(scene: Phaser.Scene, x: number, y: number, text: string,
   const cam = scene.cameras.main;
   // Keep it on screen.
   const half = (img.width * k) / 2 + 4;
-  img.x = Phaser.Math.Clamp(x, cam.worldView.x + half, cam.worldView.right - half);
+  // (Not worldView: our cameras zoom from the top-left origin, which worldView ignores.)
+  const left = cam.scrollX;
+  img.x = Phaser.Math.Clamp(x, left + half, left + cam.width / cam.zoom - half);
   img.setScale(0.2 * k).setRotation(-0.25);
   scene.tweens.add({ targets: img, scale: k, duration: 320, ease: "Back.out", easeParams: [3] });
   scene.tweens.addCounter({
