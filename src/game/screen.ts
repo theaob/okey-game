@@ -36,20 +36,27 @@ export function allowLandscape(game: Phaser.Game, on: boolean) {
   applyScreen(game);
 }
 
-/** Re-fit on rotation and window resizes; tells the scenes when the world changed shape. */
+/**
+ * Re-fit on rotation and window resizes; tells the scenes when the world changed shape.
+ *
+ * This runs right inside the resize event, not after a delay: Phaser re-fits the canvas
+ * to the new window on its very next frame, so any wait here shows the old layout
+ * squeezed into the new shape until the rebuild. Applying the new size now means that
+ * next frame already draws the rebuilt screen. (main.ts registers its keyboard height
+ * pin earlier, so the host already has its new height when this reads it.)
+ */
 export function watchScreen(game: Phaser.Game) {
-  let queued = false;
   const check = () => {
-    queued = false;
-    const wasLand = LANDSCAPE;
     const [w, h] = hostSize();
     // Only a change of layout needs a rebuild; FIT scaling covers plain window resizes.
-    if ((wantLandscape && w > h) !== wasLand && applyScreen(game)) game.events.emit("relayout");
+    if ((wantLandscape && w > h) !== LANDSCAPE && applyScreen(game)) game.events.emit("relayout");
   };
-  window.addEventListener("resize", () => {
-    if (queued) return;
-    queued = true;
-    // Let the page settle its new size (and the keyboard height pin) first.
-    setTimeout(() => requestAnimationFrame(check), 120);
-  });
+  const onChange = () => {
+    check();
+    // Some WebViews report the final size a little after the first event; look again.
+    // Each check does nothing unless the shape really changed, so the extras are free.
+    requestAnimationFrame(check);
+    setTimeout(check, 250);
+  };
+  window.addEventListener("resize", onChange);
 }
