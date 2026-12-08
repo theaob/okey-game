@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ClassicRound, finishingDiscard, meldCover, sevenPairs, winningHand } from "./classic";
 import { playClassicAiTurn } from "./classicAi";
+import { viewFor } from "./view";
 import { Match } from "./match";
 import { TileColor as C, tile } from "./tile";
 
@@ -97,6 +98,70 @@ describe("ClassicRound", () => {
     }
     throw new Error("no seed dealt the indicator to a non-starter");
   });
+});
+
+describe("going pairs", () => {
+  const seats = { names: ["A", "B", "C", "D"], bots: [false, false, false, false], connected: [true, true, true, true] };
+  const info = (m: Match) => m.info();
+
+  it("is a public, once-only declaration on your own turn", () => {
+    const m = new Match(0, 5, "classic");
+    expect(m.apply(1, { type: "declarePairs" }).ok).toBe(false);
+    expect(m.apply(0, { type: "declarePairs" }).ok).toBe(true);
+    expect(m.apply(0, { type: "declarePairs" }).ok).toBe(false);
+    for (let s = 0; s < 4; s++) expect(viewFor(m.round, s, seats, info(m)).declaredPairs).toEqual([true, false, false, false]);
+  });
+
+  it("shows the whole discard history only to players who declared", () => {
+    const m = new Match(0, 9, "classic");
+    const r = m.round as ClassicRound;
+    // A few turns so every pile has more than one tile.
+    for (let i = 0; i < 9; i++) {
+      const p = r.current;
+      if (r.phase === "draw") r.drawFromPile(p);
+      r.discard(p, r.racks[p]![0]!);
+    }
+    r.declarePairs(r.current);
+    const decl = r.current;
+    const other = (decl + 1) % 4;
+    const open = viewFor(r, decl, seats, info(m));
+    const closed = viewFor(r, other, seats, info(m));
+    expect(open.seesDiscards).toBe(true);
+    expect(open.discards.map((d) => d.length)).toEqual(r.discards.map((d) => d.length));
+    expect(closed.seesDiscards).toBe(false);
+    expect(closed.discards.map((d) => d.length)).toEqual(r.discards.map((d) => Math.min(1, d.length)));
+    expect(closed.discards.map((d) => d.at(-1)?.id)).toEqual(r.discards.map((d) => d.at(-1)?.id));
+    expect(closed.discardCounts).toEqual(open.discardCounts);
+    expect(Math.max(...closed.discardCounts)).toBeGreaterThan(1);
+  });
+
+  it("binds the player to finishing with seven pairs", () => {
+    const r = new ClassicRound(0, 3);
+    const melds = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Black, 1), ...set(7, C.Red, C.Blue, C.Black)];
+    r.okey = okey;
+    r.racks[0] = [...melds, tile(C.Yellow, 2)];
+    r.declarePairs(0);
+    expect(finishingDiscard(r.racks[0]!, okey, true)).toBeUndefined();
+    expect(r.finishWith(0, r.racks[0]!.at(-1)!)).toEqual({ ok: false, error: "you declared pairs" });
+    const pairs = [2, 3, 4, 6, 8, 10, 12].flatMap((v) => [tile(C.Blue, v), tile(C.Blue, v)]);
+    r.racks[0] = [...pairs, tile(C.Yellow, 2)];
+    const out = finishingDiscard(r.racks[0]!, okey, true);
+    expect(out?.color).toBe(C.Yellow);
+    expect(r.finishWith(0, out!).ok).toBe(true);
+    expect(r.finish?.pairs).toBe(true);
+  });
+
+  it("bots that declare only ever go out with pairs", () => {
+    let declared = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = new ClassicRound(seed % 4, seed);
+      let turns = 0;
+      while (r.phase !== "roundOver" && turns++ < 400) playClassicAiTurn(r, r.current);
+      declared += r.declaredPairs.filter(Boolean).length;
+      if (r.winner >= 0 && r.declaredPairs[r.winner]) expect(r.finish?.pairs).toBe(true);
+    }
+    expect(declared).toBeGreaterThan(0);
+  }, 30_000);
 });
 
 describe("classic bots", () => {

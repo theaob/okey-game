@@ -218,14 +218,21 @@ export function winningHand(tiles: Tile[], okey: Face): { pairs: boolean; groups
   return melds ? { pairs: false, groups: melds } : null;
 }
 
+const pairsHand = (tiles: Tile[], okey: Face) => {
+  const groups = sevenPairs(tiles, okey);
+  return groups ? { pairs: true, groups } : null;
+};
+
 /**
  * A tile whose discard leaves a winning hand, or undefined. An okey comes
  * first since finishing with it scores double, then seven pairs, then melds.
+ * With pairsOnly (after declaring pairs) only seven pairs count.
  */
-export function finishingDiscard(rack: Tile[], okey: Face): Tile | undefined {
+export function finishingDiscard(rack: Tile[], okey: Face, pairsOnly = false): Tile | undefined {
   if (rack.length !== HAND + 1) return undefined;
+  const wins = pairsOnly ? pairsHand : winningHand;
   const wild = rack.find((t) => isWild(t, okey));
-  if (wild && winningHand(rack.filter((x) => x !== wild), okey)) return wild;
+  if (wild && wins(rack.filter((x) => x !== wild), okey)) return wild;
   const seen = new Set<string>();
   for (const t of rack) {
     const k = keyOf(faceOf(t, okey));
@@ -233,6 +240,7 @@ export function finishingDiscard(rack: Tile[], okey: Face): Tile | undefined {
     seen.add(k);
     if (sevenPairs(rack.filter((x) => x !== t), okey)) return t;
   }
+  if (pairsOnly) return undefined;
   const res = coverSearch(rack, okey, 1);
   return res?.skipped ?? undefined;
 }
@@ -256,6 +264,12 @@ export class ClassicRound {
   /** Turns completed per seat; showing the indicator is allowed before the first one. */
   turns: number[] = [];
   shownIndicator: boolean[] = [];
+  /**
+   * Seats that told the table they are going for seven pairs. Declaring is
+   * public and binding: that player may only go out with pairs, and in return
+   * may look back through every discard pile, not just the top tiles.
+   */
+  declaredPairs: boolean[] = [];
 
   constructor(readonly dealer: number, seed?: number) {
     const rng = new Rng(seed);
@@ -271,6 +285,7 @@ export class ClassicRound {
       this.openedWithPairs.push(false);
       this.turns.push(0);
       this.shownIndicator.push(false);
+      this.declaredPairs.push(false);
     }
     this.current = dealer;
     this.phase = "discard"; // the starter holds 15 and only discards
@@ -296,6 +311,20 @@ export class ClassicRound {
     if (!this.indicatorTile(p)) return fail("cannot show the indicator");
     this.shownIndicator[p] = true;
     return OK;
+  }
+
+  /** Tell the table you're going for seven pairs. Allowed any time on your turn. */
+  declarePairs(p: number): Result {
+    if (this.phase === "roundOver") return fail("round is over");
+    if (p !== this.current) return fail("not your turn");
+    if (this.declaredPairs[p]) return fail("already going pairs");
+    this.declaredPairs[p] = true;
+    return OK;
+  }
+
+  /** Whether p may look through the whole of every discard pile. */
+  canSeeDiscards(p: number): boolean {
+    return this.phase === "roundOver" || !!this.declaredPairs[p];
   }
 
   drawFromPile(p: number): Result {
@@ -338,8 +367,8 @@ export class ClassicRound {
     const rack = this.racks[p]!;
     if (!rack.includes(t)) return fail("tile not in rack");
     const rest = rack.filter((x) => x !== t);
-    const win = winningHand(rest, this.okey);
-    if (!win) return fail("hand is not complete");
+    const win = this.declaredPairs[p] ? pairsHand(rest, this.okey) : winningHand(rest, this.okey);
+    if (!win) return fail(this.declaredPairs[p] && winningHand(rest, this.okey) ? "you declared pairs" : "hand is not complete");
     this.removeFromRack(p, t);
     this.discards[p]!.push(t);
     this.turns[p]!++;
