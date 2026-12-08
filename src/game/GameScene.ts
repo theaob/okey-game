@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { bestMelds, bestPairs } from "../core/analyze";
-import { finishingDiscard } from "../core/classic";
+import { finishingDiscard, sevenPairs, winningHand } from "../core/classic";
 import type { GameMode } from "../core/match";
 import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
@@ -170,6 +170,10 @@ export class GameScene extends Phaser.Scene {
   private wantSlot: number | null = null;
   /** A tile drawn from the pile arrives face down and flips up once it's in the rack. */
   private revealNext = false;
+  /** Gold outline on the opponent rack a dragged tile would flip to go out. */
+  private rackHint!: Phaser.GameObjects.Rectangle;
+  /** True while a winner's flip plays: the rack still shows its back, the scores wait. */
+  private flipping = false;
   /** Gold outline on your discard spot while you hold a rack tile in the discard phase. */
   private dropGlow!: Phaser.GameObjects.Rectangle;
   /** Recent finger positions while dragging a rack tile, to tell a fling from a drop. */
@@ -325,9 +329,12 @@ export class GameScene extends Phaser.Scene {
       this.tweens.add({ targets: this.dropGlow, alpha: 0.35, duration: 380, yoyo: true, repeat: -1 });
     });
     this.events.once("shutdown", () => (this.dealing = false));
+    this.events.once("shutdown", () => (this.flipping = false));
+    this.rackHint = this.add.rectangle(0, 0, 10, 10).setStrokeStyle(2, 0xf4c542).setDepth(99).setVisible(false);
     this.input.on("drag", (p: Phaser.Input.Pointer, obj: TileSprite, x: number, y: number) => {
       obj.setPosition(x, y);
       this.moveMark(obj);
+      this.markRackUnder(obj);
       const now = this.time.now;
       this.dragTrail.push({ x: p.worldX, y: p.worldY, t: now });
       while (this.dragTrail.length > 1 && now - this.dragTrail[0]!.t > 150) this.dragTrail.shift();
@@ -339,6 +346,7 @@ export class GameScene extends Phaser.Scene {
     this.input.on("dragend", (p: Phaser.Input.Pointer, obj: TileSprite) => {
       this.tweens.killTweensOf(this.dropGlow);
       this.dropGlow.setVisible(false);
+      this.rackHint.setVisible(false);
       this.onDrop(obj, p);
     });
 
@@ -391,9 +399,12 @@ export class GameScene extends Phaser.Scene {
       v.myRack.forEach((t, i) => (this.slots[i] = t.id));
       this.autoSort("melds");
     } else this.syncRack();
+    // Gone out by flipping someone's rack: play that first, then the scores.
+    if (prev && !newRound && prev.phase !== "roundOver" && v.phase === "roundOver" && v.finish?.flipped !== undefined) this.flipping = true;
     this.render();
+    if (this.flipping) this.playFlip(v);
     if (newRound && freshDeal(v)) this.playDeal();
-    if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0) {
+    if (v.phase === "roundOver" && v.roundScores && this.overlay.length === 0 && !this.flipping) {
       if (!this.ctl.online && this.reported !== v.roundNo) account.reportSoloRound(v.winner === v.seat);
       this.reported = v.roundNo;
       this.showRoundOver();
@@ -473,6 +484,32 @@ export class GameScene extends Phaser.Scene {
     // Dropped on the rack: put it in the slot under your finger.
     this.wantSlot = this.slotUnder(p);
     take();
+  }
+
+  /** The opponent whose rack is under a point, with some slack for fingers. */
+  private rackUnder(x: number, y: number): number | undefined {
+    for (const [p, img] of this.oppRacks) {
+      const b = img.getBounds();
+      if (x >= b.x - 10 && x <= b.right + 10 && y >= b.y - 12 && y <= b.bottom + 12) return p;
+    }
+    return undefined;
+  }
+
+  /** Would discarding this tile leave a complete hand? */
+  private finishesWith(id: number): boolean {
+    const v = this.v;
+    const rest = [...this.tiles.values()].filter((t) => t.id !== id);
+    return v.declaredPairs?.[v.seat] ? !!sevenPairs(rest, v.okey) : !!winningHand(rest, v.okey);
+  }
+
+  /** While you drag a tile that would finish, outline the rack you're over. */
+  private markRackUnder(obj: TileSprite) {
+    const p = this.classic && this.myTurn("discard") ? this.rackUnder(obj.x + TILE_W / 2, obj.y + TILE_H / 2) : undefined;
+    const img = p === undefined ? undefined : this.oppRacks.get(p);
+    if (!img || !this.finishesWith(obj.tileId)) return this.rackHint.setVisible(false);
+    const b = img.getBounds();
+    this.rackHint.setPosition(b.centerX, b.centerY).setSize(b.width + 4, b.height + 4).setVisible(true);
+    this.rackHint.setOrigin(0.5);
   }
 
   /** The rack slot under a finger, or null when it's not over the rack. */
@@ -555,6 +592,16 @@ export class GameScene extends Phaser.Scene {
     const px = p?.worldX ?? cx;
     const py = p?.worldY ?? cy;
     const over = this.overDiscard(px, py, obj);
+    // Classic: drop your last tile on someone's rack to flip it over and go out.
+    // Checked before a fling, so a quick drag onto a rack isn't taken as a throw.
+    const target = this.classic && !over ? this.rackUnder(cx, cy) : undefined;
+    if (target !== undefined) {
+      this.dragTrail = [];
+      if (!this.myTurn("discard")) this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
+      else if (!this.finishesWith(id)) this.say("Your hand isn't complete yet", PAL.danger, true);
+      else return this.ctl.act({ type: "finish", id, flip: target });
+      return this.layoutRack();
+    }
     if (over || (this.myTurn("discard") && this.isFling(px, py))) {
       if (this.myTurn("discard")) {
         const t = this.tiles.get(id);
@@ -788,7 +835,8 @@ export class GameScene extends Phaser.Scene {
       const rack = SEAT[this.rel(p)]!.rack;
       if (!rack) continue;
       const n = handSize(v, p);
-      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side, v.rackSkins?.[p])).setScale(0.5));
+      const flipped = v.phase === "roundOver" && v.finish?.flipped === p && !this.flipping;
+      const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side, v.rackSkins?.[p], flipped)).setScale(0.5));
       this.oppRacks.set(p, img);
       const before = this.lastCounts[p];
       if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
@@ -1084,22 +1132,104 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Round over: the title slams in.
-    if (v.phase === "roundOver" && prev.phase !== "roundOver") {
-      const win = v.winner === v.seat;
-      const [panel, title] = [this.overlay[1], this.overlay[2]] as Phaser.GameObjects.Image[];
-      if (panel) popIn(this, panel, 0, 0.3);
-      if (title) popIn(this, title, 120, 1.4);
-      this.overlay.slice(3).forEach((o, k) => o instanceof Phaser.GameObjects.Image && popIn(this, o, 200 + k * 18, 0.4));
-      this.time.delayedCall(140, () => {
-        if (win) {
-          sfx.win();
-          shake(this, 3);
-          for (let k = 0; k < 4; k++)
-            this.time.delayedCall(k * 140, () => burst(this, CX - 104 + Math.random() * 208, 120 + Math.random() * 60, sparks, 16, 130));
-        } else {
-          sfx.lose();
-          shake(this, 0.8);
-        }
+    if (v.phase === "roundOver" && prev.phase !== "roundOver" && !this.flipping) this.slamRoundOver();
+  }
+
+  /** The round-over panel pops in, with a cheer or a groan. */
+  private slamRoundOver() {
+    const win = this.v.winner === this.v.seat;
+    const sparks = [0xf2c14e, 0xfffaf0, 0xe0803a];
+    const [panel, title] = [this.overlay[1], this.overlay[2]] as Phaser.GameObjects.Image[];
+    if (panel) popIn(this, panel, 0, 0.3);
+    if (title) popIn(this, title, 120, 1.4);
+    this.overlay.slice(3).forEach((o, k) => o instanceof Phaser.GameObjects.Image && popIn(this, o, 200 + k * 18, 0.4));
+    this.time.delayedCall(140, () => {
+      if (win) {
+        sfx.win();
+        shake(this, 3);
+        for (let k = 0; k < 4; k++)
+          this.time.delayedCall(k * 140, () => burst(this, CX - 104 + Math.random() * 208, 120 + Math.random() * 60, sparks, 16, 130));
+      } else {
+        sfx.lose();
+        shake(this, 0.8);
+      }
+    });
+  }
+
+  /**
+   * The winner flips someone's rack over: it tips onto its face towards the
+   * middle, slaps down showing its empty shelves, and the tiles spill out face
+   * down. Nobody's tiles are shown. Then the scores come in.
+   */
+  private playFlip(v: TableView) {
+    const p = v.finish!.flipped!;
+    const round = v.roundNo;
+    const done = () => {
+      if (!this.flipping) return;
+      this.flipping = false;
+      if (this.v.roundNo !== round) return;
+      this.render();
+      if (this.v.roundScores && this.overlay.length === 0) {
+        if (!this.ctl.online && this.reported !== round) account.reportSoloRound(this.v.winner === this.v.seat);
+        this.reported = round;
+        this.showRoundOver();
+        this.slamRoundOver();
+      }
+    };
+    const who = short(v.names[v.winner]!);
+    const img = this.oppRacks.get(p);
+    const rack = SEAT[this.rel(p)]!.rack;
+    if (!img || !rack) {
+      // Your own rack got flipped.
+      sfx.slap(true);
+      shake(this, 4);
+      popText(this, CX, RACK_Y - 18, `${who} flipped your rack!`, PAL.gold, 2, 900);
+      this.time.delayedCall(1100, done);
+      return;
+    }
+    // Towards the middle of the table, and which way the board squashes as it tips.
+    const [mx, my] = rack.side === "top" ? [0, 1] : rack.side === "left" ? [1, 0] : [-1, 0];
+    const axis = rack.side === "top" ? "scaleY" : "scaleX";
+    const { x: x0, y: y0 } = img;
+    img.setDepth(60);
+    this.tweens.add({
+      targets: img,
+      [axis]: 0,
+      x: x0 + mx * 6,
+      y: y0 + my * 6,
+      duration: 170,
+      delay: 120,
+      ease: "Cubic.in",
+      onComplete: () => {
+        img.setTexture(oppRackKey(this, rack.side, v.rackSkins?.[p], true));
+        this.tweens.add({ targets: img, [axis]: 0.5, x: x0 + mx * 3, y: y0 + my * 3, duration: 220, ease: "Back.out" });
+        sfx.slap(true);
+        shake(this, 2.5);
+        popText(this, x0 + mx * 40, y0 + my * 30, "Flip!", PAL.gold, 2, 500);
+        this.spillTiles(x0, y0, mx, my);
+      },
+    });
+    this.time.delayedCall(1300, done);
+  }
+
+  /** A handful of face-down tiles skitter out of a flipped rack towards the middle. */
+  private spillTiles(x: number, y: number, mx: number, my: number) {
+    for (let k = 0; k < 8; k++) {
+      const spread = (k - 3.5) * 9 + (Math.random() - 0.5) * 6;
+      const reach = 18 + Math.random() * 26;
+      const t = this.add
+        .image(x, y, "tile-back")
+        .setScale(0.4 * tileScale())
+        .setDepth(59)
+        .setAngle(Math.random() * 360);
+      this.tweens.add({
+        targets: t,
+        x: x + mx * reach + my * spread,
+        y: y + my * reach + mx * spread,
+        angle: t.angle + (Math.random() - 0.5) * 300,
+        duration: 380 + Math.random() * 160,
+        ease: "Cubic.out",
+        onComplete: () => this.tweens.add({ targets: t, alpha: 0, duration: 300, delay: 500, onComplete: () => t.destroy() }),
       });
     }
   }

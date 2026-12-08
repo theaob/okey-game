@@ -45,7 +45,7 @@ export interface TableView {
   /** Classic: a total reached 0, so this game is decided. */
   gameOver: boolean;
   /** Classic: how the winner went out, with their hand shown to everyone. */
-  finish: { pairs: boolean; okey: boolean; groups: Tile[][] } | null;
+  finish: { pairs: boolean; okey: boolean; groups: Tile[][]; flipped?: number } | null;
   /** Classic: seats that showed the indicator this round. */
   shownIndicator: boolean[];
   /** Classic: this seat may show its indicator tile now. */

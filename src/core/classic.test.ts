@@ -77,6 +77,22 @@ describe("ClassicRound", () => {
     expect(r.scores()).toEqual([-9, -1, -8, -9]);
   });
 
+  it("records whose rack the winner flipped, ignoring bad seats", () => {
+    const hand = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Black, 1), ...set(7, C.Red, C.Blue, C.Black)];
+    for (const [flip, want] of [[2, 2], [0, undefined], [7, undefined], [undefined, undefined]] as const) {
+      const r = new ClassicRound(0, 3);
+      const extra = tile(C.Yellow, 2);
+      r.racks[0] = [...hand, extra];
+      r.current = 0;
+      r.phase = "discard";
+      r.okey = okey;
+      expect(r.finishWith(0, extra, flip).ok).toBe(true);
+      expect(r.finish?.flipped).toBe(want);
+      const seats = { names: ["A", "B", "C", "D"], bots: [false, false, false, false], connected: [true, true, true, true] };
+      expect(viewFor(r, 3, seats, new Match(0, 1, "classic").info()).finish?.flipped).toBe(want);
+    }
+  });
+
   it("refuses to finish with an incomplete hand", () => {
     const r = new ClassicRound(0, 3);
     expect(r.finishWith(0, r.racks[0]![0]!).ok).toBe(false);

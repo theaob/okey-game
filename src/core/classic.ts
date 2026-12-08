@@ -27,6 +27,8 @@ export interface ClassicFinish {
   okey: boolean;
   /** The winning 14 tiles, grouped into melds or pairs. */
   groups: Tile[][];
+  /** The seat whose rack the winner flipped over to go out, if they did. */
+  flipped?: number;
 }
 
 const fail = (error: string): Result => ({ ok: false, error });
@@ -361,8 +363,12 @@ export class ClassicRound {
     return OK;
   }
 
-  /** Go out: discard t, and the other 14 tiles must form a complete hand. */
-  finishWith(p: number, t: Tile): Result {
+  /**
+   * Go out: discard t, and the other 14 tiles must form a complete hand.
+   * flip is the seat whose rack the winner flips over with the last tile: just a
+   * flourish everyone sees, it changes no scores.
+   */
+  finishWith(p: number, t: Tile, flip?: number): Result {
     if (p !== this.current || this.phase !== "discard") return fail("not your turn");
     const rack = this.racks[p]!;
     if (!rack.includes(t)) return fail("tile not in rack");
@@ -373,6 +379,7 @@ export class ClassicRound {
     this.discards[p]!.push(t);
     this.turns[p]!++;
     this.finish = { pairs: win.pairs, okey: isWild(t, this.okey), groups: win.groups };
+    if (Number.isInteger(flip) && flip! >= 0 && flip! < CLASSIC_PLAYERS && flip !== p) this.finish.flipped = flip;
     this.winner = p;
     this.phase = "roundOver";
     return OK;

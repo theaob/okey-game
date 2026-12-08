@@ -383,17 +383,19 @@ export const oppRackSize = () => ({ w: 78, h: 24 });
  * in their equipped skin, so neither shelves nor tiles are visible. Drawn at
  * twice its size for detail: show it with setScale(0.5). side "top" has the
  * front at the bottom; "left" and "right" are turned so the front faces the
- * middle of the table.
+ * middle of the table. flipped draws the front instead, with empty shelves,
+ * for the rack a winner turned over to go out.
  */
-export function oppRackKey(scene: Phaser.Scene, side: "top" | "left" | "right", skinId: string | undefined): string {
+export function oppRackKey(scene: Phaser.Scene, side: "top" | "left" | "right", skinId: string | undefined, flipped = false): string {
   if (!RACK_SKINS[skinId ?? ""]) skinId = "rack.classic";
-  const key = `opp-rack:${skinId}:${side}`;
+  const key = `opp-rack:${skinId}:${side}${flipped ? ":flipped" : ""}`;
   if (scene.textures.exists(key)) return key;
   const w = oppRackSize().w * 2;
   const h = oppRackSize().h * 2;
   const [flat, fctx] = canvas(w, h);
   // The back of the board: the skin's wood, grain, trim and inlay, but no shelves.
-  drawRack(fctx, rackSkin(skinId), w, h, []);
+  // Flipped over by a winner, it shows its two shelves, empty: the tiles spilled face down.
+  drawRack(fctx, rackSkin(skinId), w, h, flipped ? [3, 25] : [], 16);
   if (side === "top") {
     scene.textures.addCanvas(key, flat);
     return key;
