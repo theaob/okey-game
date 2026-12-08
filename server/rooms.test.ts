@@ -61,6 +61,8 @@ describe("rooms", () => {
     expect(view.myRack.length).toBeGreaterThanOrEqual(14); // classic deals 14 (15 to the starter)
     // Opponents' racks are never sent.
     expect(JSON.stringify(view)).not.toContain('"racks"');
+    // Classic sends no tile counts per player; every rack holds 14 or 15.
+    expect(view.rackCounts).toBeUndefined();
     expect(b.last("state")!.view.seat).toBe(1);
   });
 

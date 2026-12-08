@@ -5,7 +5,7 @@ import type { GameMode } from "../core/match";
 import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
 import { Tile, faceOf, isWild } from "../core/tile";
-import { TableView } from "../core/view";
+import { handSize, TableView } from "../core/view";
 import { DEAL_MS } from "../net/protocol";
 import { GIFTS } from "../core/economy";
 import { account } from "./account";
@@ -712,13 +712,13 @@ export class GameScene extends Phaser.Scene {
     for (let p = 0; p < PLAYERS; p++) {
       const rack = SEAT[this.rel(p)]!.rack;
       if (!rack) continue;
-      const n = v.rackCounts[p]!;
+      const n = handSize(v, p);
       const img = add(this.add.image(rack.x, rack.y, oppRackKey(this, rack.side, v.rackSkins?.[p])).setScale(0.5));
       this.oppRacks.set(p, img);
       const before = this.lastCounts[p];
       if (before !== undefined && before !== n && !this.dealing) this.bumpRack(img, rack.side, n > before);
     }
-    this.lastCounts = [...v.rackCounts];
+    this.lastCounts = Array.from({ length: PLAYERS }, (_, p) => handSize(v, p));
 
     for (let p = 0; p < PLAYERS; p++) {
       const d = this.rel(p);
@@ -730,12 +730,14 @@ export class GameScene extends Phaser.Scene {
         badge.setInteractive({ useHandCursor: true });
         badge.on("pointerup", () => this.openGiftPicker(p));
       }
-      add(makeLabel(this, bx, by - 12, short(v.names[p]!), turn ? PAL.gold : PAL.white));
+      // Classic racks always hold 14 or 15, so the badge shows no tile count there.
       const pairs = this.classic && !!v.declaredPairs?.[p];
-      const sub = !v.connected[p] ? "Away" : pairs ? "Going pairs" : `${v.rackCounts[p]} tiles`;
-      add(makeLabel(this, bx, by, sub, !v.connected[p] ? PAL.danger : pairs ? PAL.gold : PAL.hint));
-      if (this.classic) add(makeLabel(this, bx, by + 12, `Pts ${v.totals[p]}`, v.shownIndicator[p] ? PAL.gold : PAL.hint));
-      else add(makeLabel(this, bx, by + 12, v.opened[p] ? "Open" : `Pts ${v.totals[p]}`, v.opened[p] ? PAL.gold : PAL.hint));
+      const sub = !v.connected[p] ? "Away" : pairs ? "Going pairs" : this.classic ? null : `${handSize(v, p)} tiles`;
+      const lines: [string, string][] = [[short(v.names[p]!), turn ? PAL.gold : PAL.white]];
+      if (sub) lines.push([sub, !v.connected[p] ? PAL.danger : pairs ? PAL.gold : PAL.hint]);
+      if (this.classic) lines.push([`Pts ${v.totals[p]}`, v.shownIndicator[p] ? PAL.gold : PAL.hint]);
+      else lines.push([v.opened[p] ? "Open" : `Pts ${v.totals[p]}`, v.opened[p] ? PAL.gold : PAL.hint]);
+      lines.forEach(([text, color], i) => add(makeLabel(this, bx, by + (i - (lines.length - 1) / 2) * 12, text, color)));
     }
 
     for (let p = 0; p < PLAYERS; p++) {
@@ -1028,7 +1030,7 @@ export class GameScene extends Phaser.Scene {
     this.indicatorImg.setTexture("tile-back");
 
     // Stacks of up to three, round the table, until every rack is full.
-    const left = [...v.rackCounts];
+    const left = Array.from({ length: PLAYERS }, (_, p) => handSize(v, p));
     const order = Array.from({ length: PLAYERS }, (_, k) => (v.dealer + 1 + k) % PLAYERS);
     const stacks: { p: number; n: number }[] = [];
     while (left.some((n) => n > 0))
@@ -1367,6 +1369,6 @@ function freshDeal(v: TableView): boolean {
     v.current === v.dealer &&
     v.tableMelds.length === 0 &&
     v.discards.every((d) => d.length === 0) &&
-    v.rackCounts[v.dealer] === v.rackCounts[(v.dealer + 1) % PLAYERS]! + 1
+    handSize(v, v.dealer) === handSize(v, (v.dealer + 1) % PLAYERS) + 1
   );
 }

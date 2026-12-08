@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ClassicRound, finishingDiscard, meldCover, sevenPairs, winningHand } from "./classic";
 import { playClassicAiTurn } from "./classicAi";
-import { viewFor } from "./view";
+import { handSize, viewFor } from "./view";
 import { Match } from "./match";
 import { TileColor as C, tile } from "./tile";
 
@@ -97,6 +97,24 @@ describe("ClassicRound", () => {
       return;
     }
     throw new Error("no seed dealt the indicator to a non-starter");
+  });
+});
+
+describe("classic view", () => {
+  const seats = { names: ["A", "B", "C", "D"], bots: [false, false, false, false], connected: [true, true, true, true] };
+
+  it("sends no tile counts, and handSize still matches every rack", () => {
+    const m = new Match(0, 11, "classic");
+    for (let turn = 0; turn < 40 && m.round.phase !== "roundOver"; turn++) {
+      for (let s = 0; s < 4; s++) {
+        const v = viewFor(m.round, s, seats, m.info());
+        expect(v.rackCounts).toBeUndefined();
+        for (let p = 0; p < 4; p++) expect(handSize(v, p)).toBe(m.round.racks[p]!.length);
+      }
+      const r = m.round as ClassicRound;
+      if (r.phase === "draw") r.drawFromPile(r.current);
+      else r.discard(r.current, r.racks[r.current]![0]!);
+    }
   });
 });
 

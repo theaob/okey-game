@@ -23,7 +23,11 @@ export interface TableView {
   winner: number;
   mustPlayId: number | null;
   myRack: Tile[];
-  rackCounts: number[];
+  /**
+   * Tiles per rack, sent only in 101 where melds shrink racks. Classic racks are
+   * always 14, plus one for whoever is about to discard, so handSize() works it out.
+   */
+  rackCounts?: number[];
   /**
    * Discard piles, oldest first. In classic only the top tile of each pile is
    * sent unless this seat declared pairs (or the round is over); discardCounts
@@ -90,7 +94,7 @@ export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: Sea
     winner: r.winner,
     mustPlayId: r.mustPlay?.id ?? null,
     myRack: clone(r.racks[seat]!),
-    rackCounts: r.racks.map((x) => x.length),
+    ...(classic ? {} : { rackCounts: r.racks.map((x) => x.length) }),
     discards: clone(sees ? r.discards : r.discards.map((d) => d.slice(-1))),
     discardCounts: r.discards.map((d) => d.length),
     opened: [...r.opened],
@@ -102,4 +106,13 @@ export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: Sea
     declaredPairs: classic ? [...r.declaredPairs] : r.racks.map(() => false),
     seesDiscards: classic && sees,
   };
+}
+
+/** Classic hand size: 14, and 15 for the player who still has to discard. */
+export const CLASSIC_HAND = 14;
+
+/** How many tiles seat p holds, from what everyone can see. */
+export function handSize(v: TableView, p: number): number {
+  if (v.rackCounts) return v.rackCounts[p]!;
+  return CLASSIC_HAND + (v.phase === "discard" && v.current === p ? 1 : 0);
 }
