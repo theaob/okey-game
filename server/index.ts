@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import { clean, handleAdmin } from "./admin";
 import { verifierFromEnv } from "./billing";
 import { ModerationStore } from "./moderation";
+import { handlePrivacy } from "./privacy";
 import { ProfileStore } from "./profiles";
 import { Lobby, Session, realTimers } from "./rooms";
 
@@ -23,6 +24,7 @@ const http = createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, rooms: lobby.rooms.size }));
     return;
   }
+  if (handlePrivacy(req.url, res)) return;
   if (handleAdmin(lobby, ADMIN_TOKEN, req, res)) return;
   res.writeHead(404).end();
 });
