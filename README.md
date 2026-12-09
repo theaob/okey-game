@@ -158,9 +158,17 @@ only once. Without either verifier configured, purchases are refused.
 
 ## Privacy policy
 
-The room server serves the privacy policy linked from the Google Play listing:
-`/privacy` (English) and `/gizlilik` (Turkish), from `server/privacy.ts`. Set
-`CONTACT_EMAIL` on the server (see `docker-compose.yml`) to show a contact
-address; without it the page points to the developer email on the Play page.
+The privacy policy linked from the Google Play listing lives in `server/privacy.ts`
+and is published two ways:
+
+- **GitHub Pages** (the URL to give Play): https://theaob.github.io/okey-game/privacy/
+  and `/gizlilik/` (Turkish). The `Pages` workflow builds it with
+  `npx tsx tools/pages/build.ts` on every change to those files. One-time setup:
+  Settings > Pages > Source: GitHub Actions. The `CONTACT_EMAIL` repository
+  variable sets the contact address.
+- **The room server** also serves `/privacy` and `/gizlilik`, with its own
+  `CONTACT_EMAIL` env var (see `docker-compose.yml`).
+
+Without a contact address the page points to the developer email on the Play page.
 The Play Data safety form is filled in from the same facts, so update both if
 the app starts storing something new.

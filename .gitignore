@@ -5,3 +5,4 @@ android/.gradle/
 *.log
 server/dist/
 __pycache__/
+site/

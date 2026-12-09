@@ -22,7 +22,7 @@ function esc(s: string): string {
 
 const EN = (mail: string) => `
 <h1>The AoB's Okey: privacy policy</h1>
-<p class="meta">Last updated ${UPDATED.en} · <a href="/gizlilik">Türkçe</a></p>
+<p class="meta">Last updated ${UPDATED.en} · <a href="../gizlilik/">Türkçe</a></p>
 <p>The AoB's Okey ("the game") is an Okey tile game for Android. "We" means its developer. This policy explains what the game stores, why, and what you can do about it. The game has no ads, no analytics or tracking tools, and does not ask for your location, contacts, camera, microphone or files.</p>
 
 <h2>What the game stores</h2>
@@ -65,7 +65,7 @@ const EN = (mail: string) => `
 
 const TR = (mail: string) => `
 <h1>The AoB's Okey: gizlilik politikası</h1>
-<p class="meta">Son güncelleme ${UPDATED.tr} · <a href="/privacy">English</a></p>
+<p class="meta">Son güncelleme ${UPDATED.tr} · <a href="../privacy/">English</a></p>
 <p>The AoB's Okey ("oyun"), Android için bir Okey oyunudur. "Biz", oyunun geliştiricisidir. Bu politika oyunun neleri sakladığını, neden sakladığını ve bu konuda neler yapabileceğini anlatır. Oyunda reklam, analiz ya da takip aracı yoktur. Oyun konumunu, rehberini, kameranı, mikrofonunu veya dosyalarını istemez.</p>
 
 <h2>Oyun neleri saklar</h2>
