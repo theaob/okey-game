@@ -10,6 +10,8 @@ services:
       # Turns on /admin/reports etc. for reviewing reported nicknames (see README).
       # Read from a .env file next to this one: ADMIN_TOKEN=<key>
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      # Contact address on the /privacy page linked from Google Play: CONTACT_EMAIL=<address>
+      CONTACT_EMAIL: "${CONTACT_EMAIL:-}"
       DATA_DIR: /data
     volumes:
       # Profiles, reports and name bans; without this they're lost on every update.
