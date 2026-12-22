@@ -4,6 +4,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { clean, handleAdmin } from "./admin";
 import { verifierFromEnv } from "./billing";
 import { ModerationStore } from "./moderation";
+import { playGamesFromEnv } from "./playGames";
 import { handlePrivacy } from "./privacy";
 import { ProfileStore } from "./profiles";
 import { Lobby, Session, realTimers } from "./rooms";
@@ -11,7 +12,7 @@ import { Lobby, Session, realTimers } from "./rooms";
 const PING_MS = 25_000;
 const PORT = Number(process.env.PORT ?? 8787);
 const store = ProfileStore.fromEnv();
-const lobby = new Lobby(realTimers, store, verifierFromEnv(), ModerationStore.fromEnv());
+const lobby = new Lobby(realTimers, store, verifierFromEnv(), ModerationStore.fromEnv(), playGamesFromEnv());
 const ADMIN_TOKEN = clean(process.env.ADMIN_TOKEN ?? "") || undefined;
 for (const sig of ["SIGINT", "SIGTERM"] as const)
   process.on(sig, () => {

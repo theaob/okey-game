@@ -4,6 +4,7 @@ import { PLAYERS } from "../core/okey101";
 import { TableView, viewFor } from "../core/view";
 import { DEAL_MS, type ClientMsg, type SeatSummary, type ServerMsg } from "../net/protocol";
 import { account } from "./account";
+import { t } from "./i18n";
 import { serverUrl, storedToken } from "./net";
 
 /** The game screen talks only to this, so it works the same offline and online. */
@@ -33,7 +34,7 @@ export class LocalController implements Controller {
   onGone: () => void = () => {};
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private names = ["You", "Bot 1", "Bot 2", "Bot 3"];
+  private names = [t("You"), "Bot 1", "Bot 2", "Bot 3"];
   /** Bots wait for the dealing animation to finish. */
   private dealUntil = 0;
   private paused = false;
@@ -186,6 +187,8 @@ export class OnlineController implements Controller {
   }
   resume() {}
   leave() {
+    account.leftGame = this.lastCode;
+    if (account.seat === this.lastCode) account.seat = null;
     this.lastCode = "";
     this.send({ t: "leave" });
     this.closedByUs = true;
@@ -207,6 +210,7 @@ export class OnlineController implements Controller {
         this.room = m;
         this.rejoining = false;
         this.lastCode = m.code;
+        account.leftGame = null;
         this.onRoom(m);
         break;
       case "state":

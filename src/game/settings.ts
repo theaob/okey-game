@@ -1,7 +1,7 @@
-/** Device-local look and sound options, saved in localStorage. */
+/** Device-local look, sound and language options, saved in localStorage. */
 const KEY = "okey.settings";
 
-type Settings = { sound: boolean; crt: boolean };
+type Settings = { sound: boolean; crt: boolean; /** Picked language; unset follows the phone. */ lang?: "en" | "tr" };
 
 function load(): Settings {
   const def: Settings = { sound: true, crt: true };

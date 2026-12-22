@@ -1,6 +1,8 @@
 import Phaser from "phaser";
 import { COSMETICS, CosmeticItem, isEarned, levelFor, owns } from "../core/economy";
 import { account } from "./account";
+import { onBack } from "./back";
+import { t, tMsg } from "./i18n";
 import { PAL, hex } from "./palette";
 import { CoinOffer, buyCoinPack, coinOffers } from "./store";
 import { GAME_W, TABLES, ensureTileSkin, panelTexture, rackPreviewKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
@@ -25,32 +27,33 @@ export class ShopScene extends Phaser.Scene {
     fitCamera(this);
     account.connect();
     this.bg = this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    makeButton(this, 32, topY(18), 58, "Back", () => this.scene.start("menu"));
-    makeLabel(this, GAME_W / 2, 50, "Shop", PAL.gold, 3);
+    makeButton(this, 32, topY(18), 58, t("Back"), () => this.scene.start("menu"));
+    makeLabel(this, GAME_W / 2, 50, t("Shop"), PAL.gold, 3);
     this.add.image(GAME_W - 70, topY(18), "coin").setScale(2);
-    const tabs: [Tab, string][] = [["tile", "Tiles"], ["table", "Tables"], ["rack", "Racks"], ["coins", "Coins"]];
+    const tabs: [Tab, string][] = [["tile", t("Tiles")], ["table", t("Tables")], ["rack", t("Racks")], ["coins", t("Coins")]];
     this.tabs = [];
     // Two buttons per tab, one in each tone: the open tab is the red one.
-    tabs.forEach(([t, label], i) => {
-      const mk = (tone: "red" | "black") => makeButton(this, 39 + i * 70, 84, 62, label, () => this.show(t), true, 2, tone);
-      this.tabs.push({ tab: t, on: mk("red"), off: mk("black") });
+    tabs.forEach(([tab, label], i) => {
+      const mk = (tone: "red" | "black") => makeButton(this, 39 + i * 70, 84, 62, label, () => this.show(tab), true, 2, tone);
+      this.tabs.push({ tab, on: mk("red"), off: mk("black") });
     });
     const off3 = account.onNotice((m) => this.say(m, PAL.gold));
     const off1 = account.onChange(() => this.show(this.tab));
-    const off2 = account.onError((m) => this.say(m, PAL.danger));
+    const off2 = account.onError((m) => this.say(tMsg(m), PAL.danger));
     this.events.once("shutdown", () => {
       off1();
       off2();
       off3();
     });
+    onBack(this, () => this.scene.start("menu"));
     this.show("tile");
   }
 
   private show(tab: Tab) {
     this.tab = tab;
-    for (const t of this.tabs) {
-      t.on.setVisible(t.tab === tab);
-      t.off.setVisible(t.tab !== tab);
+    for (const b of this.tabs) {
+      b.on.setVisible(b.tab === tab);
+      b.off.setVisible(b.tab !== tab);
     }
     for (const o of this.rows) o.destroy();
     this.rows = [];
@@ -62,7 +65,7 @@ export class ShopScene extends Phaser.Scene {
     if (tab === "coins") return this.showCoins();
 
     COSMETICS.filter((c) => c.kind === tab).forEach((item, i) => this.itemRow(item, 136 + i * 62));
-    this.keep(makeLabel(this, GAME_W / 2, 470, `Level ${levelFor(p.xp)} · ${p.wins} ${p.wins === 1 ? "win" : "wins"}`, PAL.hint));
+    this.keep(makeLabel(this, GAME_W / 2, 470, p.wins === 1 ? t("Level {0} · {1} win", levelFor(p.xp), 1) : t("Level {0} · {1} wins", levelFor(p.xp), p.wins), PAL.hint));
   }
 
   private keep<T extends Phaser.GameObjects.GameObject>(o: T): T {
@@ -92,27 +95,27 @@ export class ShopScene extends Phaser.Scene {
     const equipped = p.equipped[item.kind] === item.id;
     const have = owns(p, item.id);
     let hint = "";
-    if (!have && item.unlock.level) hint = `Level ${item.unlock.level}`;
-    else if (!have && item.unlock.wins) hint = `${item.unlock.wins} wins`;
-    else if (isEarned(p, item) && (item.unlock.level || item.unlock.wins)) hint = "Unlocked";
-    this.keep(makeLabel(this, 64, hint ? y - 8 : y, item.name, PAL.white).setOrigin(0, 0.5));
+    if (!have && item.unlock.level) hint = t("Level {0}", item.unlock.level);
+    else if (!have && item.unlock.wins) hint = t("{0} wins needed", item.unlock.wins);
+    else if (isEarned(p, item) && (item.unlock.level || item.unlock.wins)) hint = t("Unlocked");
+    this.keep(makeLabel(this, 64, hint ? y - 8 : y, t(item.name), PAL.white).setOrigin(0, 0.5));
     if (hint) this.keep(makeLabel(this, 64, y + 8, hint, PAL.hint).setOrigin(0, 0.5));
 
     const bx = 236;
-    if (equipped) this.keep(makeLabel(this, bx, y, "In use", PAL.gold));
-    else if (have) this.keep(makeButton(this, bx, y, 80, "Equip", () => account.equip(item.id), true, 2, "blue"));
+    if (equipped) this.keep(makeLabel(this, bx, y, t("In use"), PAL.gold));
+    else if (have) this.keep(makeButton(this, bx, y, 80, t("Equip"), () => account.equip(item.id), true, 2, "blue"));
     else if (item.unlock.coins) {
       const price = item.unlock.coins;
       this.keep(makeButton(this, bx + 6, y, 68, `${price}`, () => account.buy(item.id), p.coins >= price, 2, "blue"));
       this.keep(this.add.image(bx - 34, y - 2, "coin").setScale(2).setDepth(5));
-    } else this.keep(makeLabel(this, bx, y, "Locked", PAL.btnOffText));
+    } else this.keep(makeLabel(this, bx, y, t("Locked"), PAL.btnOffText));
   }
 
   private async showCoins() {
-    this.keep(makeLabel(this, GAME_W / 2, 120, "For gifts and skins", PAL.hint));
-    this.keep(makeLabel(this, GAME_W / 2, 136, "Never affects winning", PAL.hint));
+    this.keep(makeLabel(this, GAME_W / 2, 120, t("For gifts and skins"), PAL.hint));
+    this.keep(makeLabel(this, GAME_W / 2, 136, t("Never affects winning"), PAL.hint));
     if (!this.offers) {
-      const loading = this.keep(makeLabel(this, GAME_W / 2, 180, "Loading…", PAL.white));
+      const loading = this.keep(makeLabel(this, GAME_W / 2, 180, t("Loading…"), PAL.white));
       try {
         this.offers = await coinOffers();
       } catch {
@@ -121,7 +124,7 @@ export class ShopScene extends Phaser.Scene {
       loading.destroy();
       if (this.tab !== "coins") return;
     }
-    if (this.offers.length === 0) this.keep(makeLabel(this, GAME_W / 2, 180, "Store unavailable", PAL.danger));
+    if (this.offers.length === 0) this.keep(makeLabel(this, GAME_W / 2, 180, t("Store unavailable"), PAL.danger));
     this.offers.forEach((o, i) => {
       const y = 180 + i * 62;
       this.keep(this.add.image(GAME_W / 2, y, panelTexture(this, 276, 56)));
@@ -129,18 +132,18 @@ export class ShopScene extends Phaser.Scene {
       this.keep(makeLabel(this, 50, y, `${o.coins}`, PAL.gold, 3).setOrigin(0, 0.5));
       this.keep(makeButton(this, 222, y, 108, o.price, () => this.buyPack(o), true, 2, "blue"));
     });
-    const [dailyLabel, dailyReady] = account.dailyLabel("Daily bonus +50");
+    const [dailyLabel, dailyReady] = account.dailyLabel(t("Daily bonus +50"));
     this.keep(makeButton(this, GAME_W / 2, 380, 200, dailyLabel, () => account.daily(), dailyReady, 2, "red"));
   }
 
   private async buyPack(o: CoinOffer) {
     try {
       const token = await buyCoinPack(o.productId);
-      if (!token) return this.say("Purchase cancelled", PAL.ivory);
+      if (!token) return this.say(t("Purchase cancelled"), PAL.ivory);
       account.creditPurchase(o.productId, token);
-      this.say("Thank you! Adding coins…", PAL.gold);
+      this.say(t("Thank you! Adding coins…"), PAL.gold);
     } catch {
-      this.say("Purchase failed", PAL.danger);
+      this.say(t("Purchase failed"), PAL.danger);
     }
   }
 

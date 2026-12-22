@@ -51,6 +51,8 @@ with the same `src/core` engine, and only sends each player their own rack.
 - Each turn has a 30 second limit; on timeout the AI plays that turn.
 - If someone drops, the AI covers their turns and they can rejoin the same
   seat (a device token in local storage identifies them).
+- After the app is closed, the menu offers to rejoin a game that still has your seat.
+- A player who lets a turn time out gets 10 seconds per turn until they play again.
 - If everyone drops, the game pauses and waits 3 minutes for someone to return.
 
 ### Deploying the server
@@ -100,6 +102,33 @@ Everything is cosmetic and never affects who wins.
 
 Profiles live on the server, keyed by a device token, and are saved to
 `$DATA_DIR/profiles.json` (`/data` in the Docker image, so mount a volume).
+
+### Keeping progress
+
+A profile belongs to a token stored on the phone. When the player is signed in to
+Google Play Games, the server ties their Play Games ID to that token, and a new install
+gets the same profile back. If the new install already has progress of its own, Settings
+lets the player choose. Without the setup below the game works, but a reinstall starts over.
+
+1. Play Console: **Grow users > Play Games Services > Setup and management > Configuration**.
+   Create the project. The project number shown there is `PLAY_GAMES_APP_ID`.
+2. Configure the OAuth consent screen, with the `games` and `games_lite` scopes.
+3. Add an **Android** credential for `com.onurbaykal.okey` with the SHA-1 of the *app
+   signing key* (**Test and release > Setup > App signing**), and one more for the upload key.
+4. Add a **Game server** credential with a **Web application** OAuth client. Its ID is
+   `PLAY_GAMES_CLIENT_ID`, its secret `PLAY_GAMES_CLIENT_SECRET`.
+5. Add yourself under **Testers**, and publish the Play Games settings before the game.
+
+| Where | Set |
+|---|---|
+| GitHub repository variables (app build) | `PLAY_GAMES_APP_ID`, `PLAY_GAMES_CLIENT_ID` |
+| Server `.env` | `PLAY_GAMES_CLIENT_ID`, `PLAY_GAMES_CLIENT_SECRET` |
+
+### Languages
+
+The game is in English and Turkish. It follows the phone's language, and Settings can
+switch it. Wrap new text in `t("…")` and add the Turkish to `src/game/i18n.ts`; a test
+fails if one is missing.
 
 ### Reporting nicknames
 

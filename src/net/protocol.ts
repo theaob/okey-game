@@ -23,6 +23,10 @@ export type ClientMsg =
   | { t: "buy"; item: string }
   | { t: "equip"; item: string }
   | { t: "daily" }
+  /** Play Games signed this player in; code proves who they are to the server, once. */
+  | { t: "playGames"; code: string }
+  /** Switch to the saved progress the server just reported. */
+  | { t: "useSaved" }
   | { t: "solo"; won: boolean }
   | { t: "iap"; product: string; token: string }
   | { t: "gift"; to: number; gift: string }
@@ -37,10 +41,24 @@ export type ServerMsg =
   | { t: "left" }
   | { t: "profile"; profile: Profile }
   | { t: "gift"; from: number; to: number; gift: string }
+  /** Sent with a requested profile: the running game that still has this player's seat, if any. */
+  | { t: "seat"; code: string | null }
+  /**
+   * Answer to playGames. linked: this progress is kept with their Google account.
+   * saved: the account already has other progress, theirs to switch to.
+   * taken: this progress is already kept with a different Google account.
+   * off: the server isn't set up for it, or Google couldn't be asked.
+   */
+  | { t: "playGames"; state: "linked" | "taken" | "off" }
+  | { t: "playGames"; state: "saved"; level: number; coins: number }
+  /** The restored player's token: say hello with it from now on. */
+  | { t: "restored"; token: string }
   | { t: "iapDone"; token: string; ok: boolean }
   | { t: "reported"; seat: number };
 
 export const TURN_MS = 30_000;
+/** Turn limit for a player who let their last turn time out, until they play again. */
+export const IDLE_TURN_MS = 10_000;
 export const BOT_DELAY_MS = 800;
 export const DROPPED_DELAY_MS = 2_000;
 /** A running game waits this long for someone to return after every player dropped. */

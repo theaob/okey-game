@@ -8,6 +8,9 @@ on:
 env:
   # Room server baked into the APK. Override with the VITE_SERVER_URL repository variable.
   VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL || 'wss://okey.onurbaykal.com' }}
+  # Google Play Games sign-in (README: Keeping progress). Repository variables, not secrets.
+  PLAY_GAMES_APP_ID: ${{ vars.PLAY_GAMES_APP_ID }}
+  PLAY_GAMES_CLIENT_ID: ${{ vars.PLAY_GAMES_CLIENT_ID }}
 
 jobs:
   test-and-apk:

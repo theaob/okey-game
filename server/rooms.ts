@@ -1,13 +1,14 @@
-import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, rackSkinOf } from "../src/core/economy";
+import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, isFresh, levelFor, rackSkinOf } from "../src/core/economy";
 import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
-  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, EMPTY_ROOM_MS, NEXT_ROUND_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
+  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, NEXT_ROUND_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
 import { ModerationStore } from "./moderation";
-import { ProfileStore } from "./profiles";
+import { type PlayGamesCheck, noPlayGames } from "./playGames";
+import { CODE_CHARS, ProfileStore } from "./profiles";
 
 /** Anything that can receive messages (a WebSocket in production, a stub in tests). */
 export interface Conn {
@@ -21,12 +22,13 @@ interface Seat {
   bot: boolean;
   /** Tapped Leave, rather than losing the connection. */
   left?: boolean;
+  /** Let their last turn time out: turns are short until they play again. */
+  idle?: boolean;
 }
 
 /** What a player whose nickname was banned is called. */
 export const BANNED_NAME = "PLAYER";
 const BOT_NAMES = ["BOT ARDA", "BOT CEM", "BOT EFE", "BOT IPEK"];
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown;
@@ -88,6 +90,7 @@ export class Room {
       s.conn = conn;
       s.bot = false;
       s.left = false;
+      s.idle = false;
       s.name = name;
     }
     this.timers.clear(this.emptyTimer);
@@ -97,7 +100,7 @@ export class Room {
   }
 
   /** conn went away: left = the player chose to leave, otherwise the connection dropped. */
-  disconnect(token: string, conn: Conn, left = false): void {
+  disconnect(token: string, conn: Conn | null, left = false): void {
     const i = this.seatOf(token);
     // After a reconnect the old socket can close late; the seat belongs to the new one.
     if (i < 0 || this.seats[i]!.conn !== conn) return;
@@ -108,6 +111,7 @@ export class Room {
       this.seats[i]!.conn = null;
       this.seats[i]!.left = left;
     }
+    this.timers.clear(this.emptyTimer);
     if (!this.seats.some((s) => s && !s.bot && s.conn)) {
       this.timers.clear(this.timer);
       this.timer = null;
@@ -140,6 +144,18 @@ export class Room {
     this.startTimer = this.timers.set(() => this.begin(), this.startAt - now);
   }
 
+  /** Gives up a seat for good, whatever connection holds it. */
+  abandon(token: string): void {
+    const i = this.seatOf(token);
+    if (i >= 0) this.disconnect(token, this.seats[i]!.conn, true);
+  }
+
+  /** Whether this player has a seat in a running game that they didn't leave on purpose. */
+  waitsFor(token: string): boolean {
+    const s = this.seats[this.seatOf(token)];
+    return !!this.match && !!s && !s.left;
+  }
+
   start(token: string): string | null {
     if (token !== this.host) return "only the host can start";
     if (this.match) return "already started";
@@ -169,6 +185,7 @@ export class Room {
       case "act": {
         if (!this.match) return "game not started";
         if (this.timers.now() < this.dealUntil - DEAL_GRACE_MS) return "still dealing";
+        this.seats[seat]!.idle = false;
         let res;
         try {
           res = this.match.apply(seat, msg.action);
@@ -176,8 +193,9 @@ export class Room {
           return "bad action";
         }
         if (!res.ok) return res.error;
-        this.broadcast();
+        // Set the next turn's clock first, so the countdown everyone gets is the new one.
         this.schedule();
+        this.broadcast();
         return null;
       }
       case "next":
@@ -266,9 +284,11 @@ export class Room {
     const cur = m.round.current;
     const s = this.seats[cur]!;
     const dealing = Math.max(0, this.dealUntil - this.timers.now());
-    const delay = dealing + (s.bot ? BOT_DELAY_MS : !s.conn ? DROPPED_DELAY_MS : TURN_MS);
-    if (!s.bot && s.conn) this.deadline = this.timers.now() + dealing + TURN_MS;
+    const limit = s.idle ? IDLE_TURN_MS : TURN_MS;
+    const delay = dealing + (s.bot ? BOT_DELAY_MS : !s.conn ? DROPPED_DELAY_MS : limit);
+    if (!s.bot && s.conn) this.deadline = this.timers.now() + dealing + limit;
     this.timer = this.timers.set(() => {
+      if (!s.bot) s.idle = true;
       // Going pairs is binding, so never decide it for a person.
       m.playBot(cur, s.bot);
       this.schedule();
@@ -305,6 +325,7 @@ export class Lobby {
     readonly store: ProfileStore = new ProfileStore(null),
     readonly verifier: PurchaseVerifier = noVerifier,
     readonly moderation: ModerationStore = new ModerationStore(null),
+    readonly playGames: PlayGamesCheck = noPlayGames,
   ) {}
 
   /** Bans or unbans a player's nickname; a banned player is shown as PLAYER right away. */
@@ -321,6 +342,17 @@ export class Lobby {
     const room = new Room(code, this.timers, (r) => this.rooms.delete(r.code), this.store, mode, quick);
     this.rooms.set(code, room);
     return room;
+  }
+
+  /** The running game that still has this player's seat. */
+  seatFor(token: string): string | null {
+    for (const r of this.rooms.values()) if (r.waitsFor(token)) return r.code;
+    return null;
+  }
+
+  /** A player sits at one table at a time: joining one gives up any other. */
+  leaveOthers(token: string, keep: Room): void {
+    for (const r of [...this.rooms.values()]) if (r !== keep) r.abandon(token);
   }
 
   /** The waiting public table with the most players (so tables fill up), or a new one. */
@@ -341,6 +373,8 @@ export class Session {
   token = "";
   name = "PLAYER";
   room: Room | null = null;
+  /** Token of other progress found for this player's Google account, if they want it. */
+  private saved: string | null = null;
   constructor(private lobby: Lobby, private conn: Conn, private makeToken: () => string) {}
 
   receive(raw: string): void {
@@ -366,8 +400,9 @@ export class Session {
     if (msg.t === "hello") {
       // A new identity can't keep the old one's seat.
       if (this.room) this.leave();
+      this.saved = null;
       this.token = typeof msg.token === "string" && /^[a-z0-9]{16,40}$/.test(msg.token) ? msg.token : this.makeToken();
-      this.name = String(msg.name ?? "").toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10) || "PLAYER";
+      this.name = String(msg.name ?? "").normalize("NFD").toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10) || "PLAYER";
       if (this.lobby.moderation.isBanned(this.token)) this.name = BANNED_NAME;
       this.conn.send({ t: "welcome", token: this.token });
       return null;
@@ -384,6 +419,7 @@ export class Session {
       const err = room.join(this.token, this.name, this.conn);
       if (err) return err;
       this.room = room;
+      this.lobby.leaveOthers(this.token, room);
       return null;
     }
     if (msg.t === "leave") {
@@ -409,7 +445,32 @@ export class Session {
     switch (msg.t) {
       case "profile":
         this.conn.send({ t: "profile", profile: p });
+        this.conn.send({ t: "seat", code: this.lobby.seatFor(this.token) });
         return null;
+      case "playGames": {
+        const token = this.token;
+        void this.lobby.playGames.playerId(String(msg.code ?? "")).then(
+          (id) => {
+            // They may have said hello as someone else while Google was answering.
+            if (this.token !== token) return;
+            const kept = store.linkGoogle(id, token);
+            if (!kept) return this.conn.send({ t: "playGames", state: "taken" });
+            if (kept === token) return this.conn.send({ t: "playGames", state: "linked" });
+            this.saved = kept;
+            // Nothing to lose on a fresh install, so go straight back to the old progress.
+            if (isFresh(store.get(token))) return this.useSaved();
+            const old = store.get(kept);
+            this.conn.send({ t: "playGames", state: "saved", level: levelFor(old.xp), coins: old.coins });
+          },
+          (e: unknown) => {
+            console.error("play games check failed:", e instanceof Error ? e.message : e);
+            if (this.token === token) this.conn.send({ t: "playGames", state: "off" });
+          },
+        );
+        return null;
+      }
+      case "useSaved":
+        return this.useSaved();
       case "buy":
         return done(buyItem(p, String(msg.item)));
       case "equip":
@@ -451,6 +512,13 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private useSaved(): string | null {
+    if (!this.saved) return "no saved progress";
+    this.conn.send({ t: "restored", token: this.saved });
+    this.saved = null;
+    return null;
   }
 
   /** quit = the player chose to go; otherwise their connection dropped. */

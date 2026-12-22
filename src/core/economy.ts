@@ -87,6 +87,12 @@ export function newProfile(): Profile {
   };
 }
 
+/** A profile nobody has played, spent or bought coins on: at most the daily bonus claimed. */
+export function isFresh(p: Profile): boolean {
+  const base = newProfile();
+  return p.rounds === 0 && p.coins <= base.coins + REWARDS.daily && p.owned.length <= base.owned.length && p.coins >= base.coins;
+}
+
 /**
  * Fill in fields added since a profile was saved (e.g. the rack slot), so old
  * profiles on the server or in localStorage keep working.
