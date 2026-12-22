@@ -79,13 +79,13 @@ export class ShopScene extends Phaser.Scene {
     // Preview.
     if (item.kind === "tile") {
       const skin = ensureTileSkin(this, item.id);
-      this.keep(this.add.image(30, y, tileKey(0, 7, false, false, skin)).setScale(tileScale()));
-      this.keep(this.add.image(48, y, tileKey(2, 12, false, false, skin)).setScale(tileScale()));
+      this.keep(this.add.image(28, y, tileKey(0, 7, false, false, skin)).setScale(tileScale()));
+      this.keep(this.add.image(51, y, tileKey(2, 12, false, false, skin)).setScale(tileScale()));
     } else if (item.kind === "rack") {
       this.keep(this.add.image(39, y, rackPreviewKey(this, item.id)));
       const skin = ensureTileSkin(this, p.equipped.tile);
-      this.keep(this.add.image(20, y - 14, tileKey(1, 10, false, false, skin)).setOrigin(0).setScale(tileScale()));
-      this.keep(this.add.image(38, y - 14, tileKey(3, 11, false, false, skin)).setOrigin(0).setScale(tileScale()));
+      this.keep(this.add.image(18, y - 17, tileKey(1, 10, false, false, skin)).setOrigin(0).setScale(tileScale()));
+      this.keep(this.add.image(40, y - 17, tileKey(3, 11, false, false, skin)).setOrigin(0).setScale(tileScale()));
     } else {
       const [hi, base, shade] = TABLES[item.id]!;
       this.keep(this.add.rectangle(39, y, 34, 30, hex(shade)).setStrokeStyle(1, 0x1b1424));
@@ -98,8 +98,8 @@ export class ShopScene extends Phaser.Scene {
     if (!have && item.unlock.level) hint = t("Level {0}", item.unlock.level);
     else if (!have && item.unlock.wins) hint = t("{0} wins needed", item.unlock.wins);
     else if (isEarned(p, item) && (item.unlock.level || item.unlock.wins)) hint = t("Unlocked");
-    this.keep(makeLabel(this, 64, hint ? y - 8 : y, t(item.name), PAL.white).setOrigin(0, 0.5));
-    if (hint) this.keep(makeLabel(this, 64, y + 8, hint, PAL.hint).setOrigin(0, 0.5));
+    this.keep(makeLabel(this, 70, hint ? y - 8 : y, t(item.name), PAL.white).setOrigin(0, 0.5));
+    if (hint) this.keep(makeLabel(this, 70, y + 8, hint, PAL.hint).setOrigin(0, 0.5));
 
     const bx = 236;
     if (equipped) this.keep(makeLabel(this, bx, y, t("In use"), PAL.gold));

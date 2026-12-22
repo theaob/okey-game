@@ -2,8 +2,8 @@ import Phaser from "phaser";
 import { PAL, TILE_INK } from "./palette";
 import { UI_FONT, fontWeight, tileFont } from "./fonts";
 
-export const TILE_W = 16;
-export const TILE_H = 22;
+export const TILE_W = 20;
+export const TILE_H = 28;
 export const MINI_W = 14;
 export const MINI_H = 19;
 /** Tile textures are drawn at TEXT_RES; show them at this scale. */
@@ -174,7 +174,7 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
   for (const mini of [false, true]) {
     const w = mini ? MINI_W : TILE_W;
     const h = mini ? MINI_H : TILE_H;
-    const thick = mini ? 3 : 4;
+    const thick = mini ? 3 : 5;
     const faces: [number, number, boolean][] = [[0, 0, true]];
     for (let c = 0; c < 4; c++) for (let v = 1; v <= 13; v++) faces.push([c, v, false]);
     const R = TEXT_RES;
@@ -190,12 +190,12 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
         const [ink, inkShade] = def.ink?.[c] ?? TILE_INK[c]!;
         const s = String(v);
         if (!mini) {
-          rect(ctx, inkShade, 6, 15, 4, 2);
-          rect(ctx, ink, 6, 14, 4, 2);
+          rect(ctx, inkShade, 7, 19, 6, 2);
+          rect(ctx, ink, 7, 18, 6, 2);
         }
         // Smooth number drawn at full resolution over the upscaled pixel body.
         paintNumber = (hc) => {
-          const px = mini ? 12 : 12.5;
+          const px = mini ? 12 : 16;
           hc.font = tileFont(px * R);
           hc.textAlign = "center";
           hc.textBaseline = "alphabetic";
@@ -203,7 +203,7 @@ function buildTileSet(scene: Phaser.Scene, skin: string) {
           const tw = hc.measureText(s).width;
           const sx = tw > maxW ? maxW / tw : 1; // squeeze two digits to fit
           const cx = (w / 2) * R;
-          const base = (mini ? 12.5 : 11.5) * R;
+          const base = (mini ? 12.5 : 14.8) * R;
           hc.save();
           hc.translate(cx, base);
           hc.scale(sx, 1);
@@ -314,7 +314,7 @@ export function drawRack(ctx: CanvasRenderingContext2D, k: RackSkin, w: number, 
     // Border string line and dots between the tile slots on the ledges.
     rect(ctx, k.inlay, 3, 2, w - 6, 1);
     rect(ctx, k.inlayShade ?? k.inlay, 3, h - 7, w - 6, 1);
-    for (const ry of ledges) for (let x = 13; x < w - 8; x += 18) dot(x, ry + tileH + 2);
+    for (const ry of ledges) for (let x = 15; x < w - 8; x += 23) dot(x, ry + tileH + 2);
     diamond(Math.floor(w / 2), 4);
     for (const x of [3, w - 4]) for (const ry of ledges) diamond(x, ry + Math.floor(tileH / 2));
   }
@@ -326,7 +326,7 @@ export function rackKey(scene: Phaser.Scene, id: string | undefined): string {
   const key = `rack:${id}`;
   if (scene.textures.exists(key)) return key;
   const [cv, ctx] = canvas(RACK_W, RACK_H);
-  drawRack(ctx, rackSkin(id), RACK_W, RACK_H, [6, 33]);
+  drawRack(ctx, rackSkin(id), RACK_W, RACK_H, RACK_ROWS);
   scene.textures.addCanvas(key, cv);
   return key;
 }
@@ -335,14 +335,16 @@ export function rackKey(scene: Phaser.Scene, id: string | undefined): string {
 export function rackPreviewKey(scene: Phaser.Scene, id: string): string {
   const key = `rack-preview:${id}`;
   if (scene.textures.exists(key)) return key;
-  const [cv, ctx] = canvas(46, 34);
-  drawRack(ctx, rackSkin(id), 46, 34, [3]);
+  const [cv, ctx] = canvas(54, 40);
+  drawRack(ctx, rackSkin(id), 54, 40, [3]);
   scene.textures.addCanvas(key, cv);
   return key;
 }
 
 export const RACK_W = 284;
-export const RACK_H = 66;
+export const RACK_H = 78;
+/** Top of each tile row, from the top of the rack. */
+export const RACK_ROWS = [6, 39];
 
 /** Felt colors per table: [hi, base, shade, deep]. */
 export const TABLES: Record<string, [string, string, string, string]> = {
@@ -435,8 +437,8 @@ export function buildTextures(scene: Phaser.Scene) {
   {
     const [cv, ctx] = canvas(TILE_W + 1, TILE_H + 1);
     rect(ctx, "rgba(27,20,36,0.35)", 2, 2, TILE_W - 1, TILE_H - 1);
-    celBlock(ctx, 0, 0, TILE_W, TILE_H, PAL.backTealHi, PAL.backTeal, PAL.backTealShade, PAL.ink, 4);
-    for (let yy = 4; yy < 15; yy += 3) for (let xx = 4; xx < 13; xx += 3) rect(ctx, PAL.backTealHi, xx, yy, 1, 1);
+    celBlock(ctx, 0, 0, TILE_W, TILE_H, PAL.backTealHi, PAL.backTeal, PAL.backTealShade, PAL.ink, 5);
+    for (let yy = 4; yy < 21; yy += 3) for (let xx = 4; xx < 17; xx += 3) rect(ctx, PAL.backTealHi, xx, yy, 1, 1);
     addHiRes(scene, "tile-back", upscale(cv));
   }
 

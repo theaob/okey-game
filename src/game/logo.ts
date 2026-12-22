@@ -6,7 +6,7 @@ import { GAME_W, TEXT_RES, tileKey } from "./textures";
 /** Full game name. The Android launcher label stays a short "Okey" (strings.xml). */
 export const GAME_NAME = "The AoB's Okey";
 
-const TILE_SCALE = 3;
+const TILE_SCALE = 2.4;
 /** The fan: four sevens around the joker, like the app icon's hand. */
 const HAND: [number, number, boolean][] = [[0, 7, false], [1, 7, false], [0, 0, true], [2, 7, false], [3, 7, false]];
 const FAN_DEG = 10;
