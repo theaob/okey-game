@@ -19,7 +19,7 @@ export async function coinOffers(): Promise<CoinOffer[]> {
   });
   return COIN_PACKS.flatMap((p) => {
     const prod = products.find((x) => x.identifier === p.productId);
-    // The pixel font has no currency symbols, so show e.g. "49.99 TRY".
+    // The UI font lacks some currency symbols, so show e.g. "49.99 TRY".
     return prod ? [{ ...p, price: `${prod.price.toFixed(2)} ${prod.currencyCode}` }] : [];
   });
 }

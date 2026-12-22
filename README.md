@@ -51,6 +51,7 @@ with the same `src/core` engine, and only sends each player their own rack.
 - Each turn has a 30 second limit; on timeout the AI plays that turn.
 - If someone drops, the AI covers their turns and they can rejoin the same
   seat (a device token in local storage identifies them).
+- If everyone drops, the game pauses and waits 3 minutes for someone to return.
 
 ### Deploying the server
 
@@ -61,7 +62,7 @@ that touches it, and publishes it to GitHub Container Registry on pushes to
 ```sh
 # Pull and run the published image (log in first if the package is private:
 # echo $TOKEN | docker login ghcr.io -u theaob --password-stdin)
-docker run -d --name okey -p 8787:8787 --restart unless-stopped ghcr.io/theaob/okey-server:latest
+docker run -d --name okey -p 8787:8787 -v okey-data:/data --restart unless-stopped ghcr.io/theaob/okey-server:latest
 
 # Or build locally
 docker build -t okey-server .

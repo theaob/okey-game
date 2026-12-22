@@ -240,3 +240,41 @@ describe("classic bots", () => {
     expect(m.apply(m.round.current, { type: "open", melds: [] }).ok).toBe(false);
   }, 30_000);
 });
+
+describe("finding the finishing tile with okeys in hand", () => {
+  // 14 tiles that already win, whatever 15th tile was drawn: the finish must always be found.
+  const hands: [string, { color: C; value: number }, string][] = [
+    ["both okeys loose", { color: C.Black, value: 11 }, "B9 B10 B11 K11 K11 K7 K8 K9 K10 B10 B11 B12 B13 B1"],
+    ["okeys in two sets", { color: C.Yellow, value: 4 }, "Y4 Y4 B4 B5 B6 Y13 K13 R13 K5 Y5 R5 K13 Y13 B13"],
+    ["okeys far from their runs", { color: C.Black, value: 9 }, "K9 K9 R3 R4 R5 K12 K13 K1 K3 K4 K5 B6 K6 Y6"],
+  ];
+  const parse = (s: string) => s.split(" ").map((x) => tile("RYBK".indexOf(x[0]!) as C, Number(x.slice(1))));
+  it.each(hands)("%s", (_name, ok, text) => {
+    const hand = parse(text);
+    expect(winningHand(hand, ok)).not.toBeNull();
+    for (const c of [C.Red, C.Yellow, C.Blue, C.Black])
+      for (let v = 1; v <= 13; v++) {
+        const rack = [...hand, tile(c, v)];
+        const out = finishingDiscard(rack, ok);
+        expect(out, `with ${"RYBK"[c]}${v}`).toBeDefined();
+        expect(winningHand(rack.filter((t) => t !== out), ok)).not.toBeNull();
+      }
+  });
+});
+
+describe("playing for someone who ran out of time", () => {
+  it("never declares pairs for them", () => {
+    const pairs = () => {
+      const r = new ClassicRound(0, 1);
+      r.okey = okey;
+      r.racks[0] = [1, 2, 3, 4, 6, 7].flatMap((v) => set(v, C.Blue, C.Blue)).concat(tile(C.Black, 9), tile(C.Red, 12), tile(C.Yellow, 1));
+      return r;
+    };
+    const bot = pairs();
+    playClassicAiTurn(bot, 0);
+    expect(bot.declaredPairs[0]).toBe(true);
+    const person = pairs();
+    playClassicAiTurn(person, 0, false);
+    expect(person.declaredPairs[0]).toBe(false);
+  });
+});

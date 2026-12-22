@@ -1,4 +1,4 @@
-import { Profile, equipItem, normalizeProfile } from "../core/economy";
+import { Profile, REWARDS, dailyWait, equipItem, normalizeProfile } from "../core/economy";
 import type { ClientMsg, ServerMsg } from "../net/protocol";
 import { serverUrl, storedToken } from "./net";
 
@@ -13,7 +13,10 @@ class Account {
   online = false;
   private ws: WebSocket | null = null;
   private listeners = new Set<(p: Profile) => void>();
+  private noticeListeners = new Set<(m: string) => void>();
   private errorListeners = new Set<(m: string) => void>();
+  /** Asked for the daily bonus and waiting to hear back. */
+  private claiming = false;
   private retry: ReturnType<typeof setTimeout> | null = null;
 
   get name(): string {
@@ -28,6 +31,12 @@ class Account {
   onError(fn: (m: string) => void): () => void {
     this.errorListeners.add(fn);
     return () => this.errorListeners.delete(fn);
+  }
+
+  /** Good news to show, such as the daily bonus landing. */
+  onNotice(fn: (m: string) => void): () => void {
+    this.noticeListeners.add(fn);
+    return () => this.noticeListeners.delete(fn);
   }
 
   connect(): void {
@@ -67,7 +76,16 @@ class Account {
     this.emit();
   }
 
+  /** Label for the daily bonus button, and whether it can be tapped now. */
+  dailyLabel(ready: string): [string, boolean] {
+    const wait = dailyWait(this.profile, Date.now());
+    if (!wait) return [ready, true];
+    const hours = Math.ceil(wait / 3_600_000);
+    return [hours > 1 ? `Daily in ${hours}h` : `Daily in ${Math.ceil(wait / 60_000)}m`, false];
+  }
+
   daily() {
+    this.claiming = this.online;
     this.send({ t: "daily" });
   }
 
@@ -110,9 +128,12 @@ class Account {
 
   private receive(m: ServerMsg) {
     if (m.t === "profile") {
+      const claimed = this.claiming && m.profile.lastDaily > this.profile.lastDaily;
+      if (claimed) this.claiming = false;
       this.profile = normalizeProfile(m.profile);
       this.save();
       this.emit();
+      if (claimed) for (const fn of this.noticeListeners) fn(`Daily bonus: +${REWARDS.daily} coins`);
     } else if (m.t === "iapDone") {
       localStorage.setItem("okey.pendingIap", JSON.stringify(this.pending().filter((p) => p.token !== m.token)));
       if (!m.ok) this.fail("purchase could not be verified");

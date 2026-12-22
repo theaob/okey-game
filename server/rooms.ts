@@ -3,7 +3,7 @@ import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
-  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, NEXT_ROUND_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
+  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, EMPTY_ROOM_MS, NEXT_ROUND_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
 import { ModerationStore } from "./moderation";
@@ -19,11 +19,13 @@ interface Seat {
   name: string;
   conn: Conn | null;
   bot: boolean;
+  /** Tapped Leave, rather than losing the connection. */
+  left?: boolean;
 }
 
 /** What a player whose nickname was banned is called. */
 export const BANNED_NAME = "PLAYER";
-const BOT_NAMES = ["BOT ARDA", "BOT DENIZ", "BOT EFE", "BOT IPEK"];
+const BOT_NAMES = ["BOT ARDA", "BOT CEM", "BOT EFE", "BOT IPEK"];
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export interface Timers {
@@ -49,6 +51,8 @@ export class Room {
   /** Quick match tables start by themselves at this time. */
   private startAt: number | null = null;
   private startTimer: unknown = null;
+  /** Closes the room if nobody comes back after everyone dropped. */
+  private emptyTimer: unknown = null;
 
   constructor(
     readonly code: string,
@@ -83,30 +87,45 @@ export class Room {
       const s = this.seats[i]!;
       s.conn = conn;
       s.bot = false;
+      s.left = false;
       s.name = name;
     }
-    this.schedule();
+    this.timers.clear(this.emptyTimer);
+    this.reschedule(i);
     this.broadcast();
     return null;
   }
 
-  disconnect(token: string): void {
+  /** conn went away: left = the player chose to leave, otherwise the connection dropped. */
+  disconnect(token: string, conn: Conn, left = false): void {
     const i = this.seatOf(token);
-    if (i < 0) return;
+    // After a reconnect the old socket can close late; the seat belongs to the new one.
+    if (i < 0 || this.seats[i]!.conn !== conn) return;
     if (!this.match) {
       this.seats[i] = null;
       if (this.host === token) this.host = this.seats.find((s) => s && !s.bot)?.token ?? "";
     } else {
       this.seats[i]!.conn = null;
+      this.seats[i]!.left = left;
     }
     if (!this.seats.some((s) => s && !s.bot && s.conn)) {
       this.timers.clear(this.timer);
+      this.timer = null;
       this.timers.clear(this.startTimer);
-      this.onEmpty(this);
+      // Mid-game, hold the table for players who only lost their connection.
+      if (this.match && this.seats.some((s) => s && !s.bot && !s.left))
+        this.emptyTimer = this.timers.set(() => this.onEmpty(this), EMPTY_ROOM_MS);
+      else this.onEmpty(this);
       return;
     }
-    this.schedule();
+    this.reschedule(i);
     this.broadcast();
+  }
+
+  /** Seat i came or went: only its own turn (or a paused game) needs a new timer. */
+  private reschedule(i: number): void {
+    const m = this.match;
+    if (this.timer === null || (m && !m.over && m.round.current === i)) this.schedule();
   }
 
   /** Quick match: start when the table is full, or once the wait is over with bots in the empty seats. */
@@ -250,7 +269,8 @@ export class Room {
     const delay = dealing + (s.bot ? BOT_DELAY_MS : !s.conn ? DROPPED_DELAY_MS : TURN_MS);
     if (!s.bot && s.conn) this.deadline = this.timers.now() + dealing + TURN_MS;
     this.timer = this.timers.set(() => {
-      m.playBot(cur);
+      // Going pairs is binding, so never decide it for a person.
+      m.playBot(cur, s.bot);
       this.schedule();
       this.broadcast();
     }, delay);
@@ -273,7 +293,7 @@ export class Room {
       if (!s?.conn) return;
       const startsIn = this.startAt === null ? null : Math.max(0, this.startAt - this.timers.now());
       s.conn.send({ t: "room", code: this.code, seats, you: i, started: !!this.match, mode: this.mode, quick: this.quick, startsIn });
-      if (this.match) s.conn.send({ t: "state", view: viewFor(this.match.round, i, info, this.match.info(this.deadline)) });
+      if (this.match) s.conn.send({ t: "state", now: this.timers.now(), view: viewFor(this.match.round, i, info, this.match.info(this.deadline)) });
     });
   }
 }
@@ -324,18 +344,28 @@ export class Session {
   constructor(private lobby: Lobby, private conn: Conn, private makeToken: () => string) {}
 
   receive(raw: string): void {
-    let msg: ClientMsg;
+    let msg: ClientMsg | null;
     try {
       msg = JSON.parse(raw);
     } catch {
-      return this.conn.send({ t: "error", msg: "bad message" });
+      msg = null;
     }
-    const err = this.route(msg);
+    if (!msg || typeof msg !== "object") return this.conn.send({ t: "error", msg: "bad message" });
+    let err: string | null;
+    try {
+      err = this.route(msg);
+    } catch (e) {
+      // One client's odd message must not end everyone's game.
+      console.error("message failed:", e);
+      err = "something went wrong";
+    }
     if (err) this.conn.send({ t: "error", msg: err });
   }
 
   private route(msg: ClientMsg): string | null {
     if (msg.t === "hello") {
+      // A new identity can't keep the old one's seat.
+      if (this.room) this.leave();
       this.token = typeof msg.token === "string" && /^[a-z0-9]{16,40}$/.test(msg.token) ? msg.token : this.makeToken();
       this.name = String(msg.name ?? "").toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10) || "PLAYER";
       if (this.lobby.moderation.isBanned(this.token)) this.name = BANNED_NAME;
@@ -346,7 +376,7 @@ export class Session {
     const econ = this.economy(msg);
     if (econ !== undefined) return econ;
     if (msg.t === "create" || msg.t === "join" || msg.t === "quick") {
-      if (this.room) this.leave();
+      if (this.room) this.leave(true);
       const mode: GameMode = msg.t === "create" && PLAYABLE_MODES.includes(msg.mode as GameMode) ? msg.mode! : DEFAULT_MODE;
       const room =
         msg.t === "create" ? this.lobby.create(mode) : msg.t === "quick" ? this.lobby.quickMatch() : this.lobby.get(String(msg.code ?? ""));
@@ -357,7 +387,7 @@ export class Session {
       return null;
     }
     if (msg.t === "leave") {
-      this.leave();
+      this.leave(true);
       this.conn.send({ t: "left" });
       return null;
     }
@@ -401,12 +431,16 @@ export class Session {
           (ok) => {
             const credited = ok && store.claimPurchaseToken(token);
             if (credited) p.coins += pack.coins;
-            if (credited) store.touch();
+            // Save before telling the client, which forgets the purchase once it's confirmed.
+            if (credited) store.touch(), store.flush();
             // A token we already credited counts as done, so the client stops retrying.
             this.conn.send({ t: "iapDone", token, ok: ok });
             this.conn.send({ t: "profile", profile: p });
           },
-          () => this.conn.send({ t: "error", msg: "could not verify purchase" }),
+          (e: unknown) => {
+            console.error("purchase check failed:", e instanceof Error ? e.message : e);
+            this.conn.send({ t: "error", msg: "could not check your purchase yet, will try again" });
+          },
         );
         return null;
       }
@@ -419,8 +453,9 @@ export class Session {
     }
   }
 
-  leave(): void {
-    this.room?.disconnect(this.token);
+  /** quit = the player chose to go; otherwise their connection dropped. */
+  leave(quit = false): void {
+    this.room?.disconnect(this.token, this.conn, quit);
     this.room = null;
   }
 }

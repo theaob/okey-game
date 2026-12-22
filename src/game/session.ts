@@ -13,6 +13,10 @@ export function pauseGame(controller: Controller, resume: Resume) {
   controller.pause();
   controller.onUpdate = () => {};
   controller.onError = () => {};
+  // An online game can close while we're on the menu: then there is nothing to go back to.
+  controller.onGone = () => {
+    if (paused?.controller === controller) paused = null;
+  };
   paused = { controller, resume };
 }
 

@@ -35,9 +35,9 @@ export function pairCount(rack: Tile[], okey: Face): number {
 }
 
 /** Plays one full classic turn for p: maybe show the indicator, draw, then finish or discard. */
-export function playClassicAiTurn(r: ClassicRound, p: number): void {
+export function playClassicAiTurn(r: ClassicRound, p: number, mayDeclare = true): void {
   if (r.indicatorTile(p)) r.showIndicator(p);
-  if (!r.declaredPairs[p] && pairCount(r.racks[p]!, r.okey) >= BOT_DECLARE_PAIRS) r.declarePairs(p);
+  if (mayDeclare && !r.declaredPairs[p] && pairCount(r.racks[p]!, r.okey) >= BOT_DECLARE_PAIRS) r.declarePairs(p);
   const pairsOnly = !!r.declaredPairs[p];
   if (r.phase === "draw") {
     const top = r.topDiscardFor(p);

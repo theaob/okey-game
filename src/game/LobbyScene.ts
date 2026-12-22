@@ -58,6 +58,9 @@ function domInput(scene: Phaser.Scene, x: number, y: number, w: number, placehol
   return el;
 }
 
+/** Server answers that mean we didn't get a seat. */
+const JOIN_ERRORS = new Set(["room not found", "room is full", "game already started"]);
+
 type Thing = { destroy(): void };
 
 export class LobbyScene extends Phaser.Scene {
@@ -130,7 +133,12 @@ export class LobbyScene extends Phaser.Scene {
     this.ctl = ctl;
     ctl.onError = (m) => {
       this.say(m.charAt(0).toUpperCase() + m.slice(1), PAL.danger);
-      if (!ctl.room && m === "room not found") this.time.delayedCall(1200, () => this.scene.restart());
+      // Couldn't get in (wrong code, full, already started): back to the form.
+      if (!ctl.room && JOIN_ERRORS.has(m)) this.time.delayedCall(1200, () => this.scene.restart());
+    };
+    ctl.onGone = () => {
+      this.say("That room has closed", PAL.danger);
+      this.time.delayedCall(1500, () => this.scene.restart());
     };
     ctl.onRoom = (r) => this.showRoom(r);
     ctl.onUpdate = () => {

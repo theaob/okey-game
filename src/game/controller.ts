@@ -12,6 +12,8 @@ export interface Controller {
   view: TableView | null;
   onUpdate: (v: TableView) => void;
   onError: (msg: string) => void;
+  /** The game can't be carried on: the server closed it while we were away. */
+  onGone: () => void;
   act(a: Action): void;
   nextRound(): void;
   /** Stop playing while the player is on the menu; resume() carries on. */
@@ -28,6 +30,7 @@ export class LocalController implements Controller {
   view: TableView | null = null;
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
+  onGone: () => void = () => {};
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private names = ["You", "Bot 1", "Bot 2", "Bot 3"];
@@ -116,6 +119,7 @@ export class OnlineController implements Controller {
   room: RoomState | null = null;
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
+  onGone: () => void = () => {};
   onRoom: (r: RoomState) => void = () => {};
   onClose: () => void = () => {};
   onGift: (from: number, to: number, gift: string) => void = () => {};
@@ -124,6 +128,8 @@ export class OnlineController implements Controller {
   private queue: ClientMsg[] = [];
   private closedByUs = false;
   private lastCode = "";
+  /** Reconnected and asked for our seat back; no answer yet. */
+  private rejoining = false;
 
   constructor(private name: string) {}
 
@@ -134,6 +140,7 @@ export class OnlineController implements Controller {
     ws.onopen = () => {
       this.raw({ t: "hello", token: storedToken(), name: this.name });
       // Rejoin our room after a dropped connection.
+      this.rejoining = !!this.lastCode;
       if (this.lastCode) this.raw({ t: "join", code: this.lastCode });
       for (const m of this.queue.splice(0)) this.raw(m);
     };
@@ -159,7 +166,9 @@ export class OnlineController implements Controller {
     this.send({ t: "start" });
   }
   act(a: Action) {
-    this.send({ t: "act", action: a });
+    // Moves aren't saved up while offline: the table will have moved on by the time we're back.
+    if (this.ws?.readyState !== WebSocket.OPEN || this.rejoining) return this.onError("reconnecting, try again");
+    this.raw({ t: "act", action: a });
   }
   nextRound() {
     this.send({ t: "next" });
@@ -196,14 +205,25 @@ export class OnlineController implements Controller {
     switch (m.t) {
       case "room":
         this.room = m;
+        this.rejoining = false;
         this.lastCode = m.code;
         this.onRoom(m);
         break;
       case "state":
+        // The phone's clock may be off; count the turn down by our own.
+        if (m.view.turnDeadline && m.now) m.view.turnDeadline += Date.now() - m.now;
         this.view = m.view;
         this.onUpdate(m.view);
         break;
       case "error":
+        if (this.rejoining) {
+          // Our seat is gone (the room closed, or the server restarted): stop retrying.
+          this.rejoining = false;
+          this.lastCode = "";
+          this.closedByUs = true;
+          this.ws?.close();
+          return this.onGone();
+        }
         this.onError(m.msg);
         break;
       case "gift":

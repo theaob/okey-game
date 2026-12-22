@@ -74,7 +74,7 @@ export function htmlText(scene: Phaser.Scene, x: number, y: number, s: string, s
   return api;
 }
 
-export type HtmlButton = { setLabel(l: string): void; destroy(): void };
+export type HtmlButton = { setLabel(l: string, en?: boolean): void; destroy(): void };
 
 /** Okey tile button with UI-font text (drawn crisp in the canvas itself). */
 export function htmlButton(
@@ -83,7 +83,7 @@ export function htmlButton(
 ): HtmlButton {
   const img = makeButton(scene, x, y, w, label, onTap, enabled, 2, tone);
   return {
-    setLabel: (l) => img.setLabel(l, enabled),
+    setLabel: (l, en = enabled) => img.setLabel(l, en),
     destroy: () => img.destroy(),
   };
 }

@@ -66,7 +66,9 @@ export function meldCover(tiles: Tile[], okey: Face): Tile[][] | null {
 /**
  * Exhaustive search that always places the lowest remaining real tile first,
  * remembering dead ends. With skips = 1 it may leave one tile out, which finds
- * the finishing discard of a 15-tile rack in a single pass.
+ * the finishing discard of a 15-tile rack in a single pass. A cover only counts
+ * if exactly the right number of tiles is left out and spare okeys find a place,
+ * so the search carries on past covers that don't work out.
  */
 function coverSearch(tiles: Tile[], okey: Face, skips: number): { melds: Tile[][]; skipped: Tile | null } | null {
   const wilds = tiles.filter((t) => isWild(t, okey));
@@ -154,11 +156,31 @@ function coverSearch(tiles: Tile[], okey: Face, skips: number): { melds: Tile[][
 
   let skipsLeft = skips;
   let skippedKey: string | null = null;
+  let result: { melds: Tile[][]; skipped: Tile | null } | null = null;
+
+  /** Turn the chosen melds into real tiles, or null if a spare okey has nowhere to go. */
+  const build = () => {
+    const pool = new Map([...byKey].map(([k, ts]) => [k, [...ts]]));
+    const wildPool = [...wilds];
+    let skipped = skippedKey ? pool.get(skippedKey)!.pop()! : null;
+    const melds = chosen.map((cand) => cand.map((k) => (k ? pool.get(k)!.pop()! : wildPool.pop()!)));
+    // A spare okey is the tile left out if nothing else is; the rest extend melds.
+    if (skips > 0 && !skipped) skipped = wildPool.pop() ?? null;
+    if (skips > 0 && !skipped) return null;
+    for (const w of wildPool) {
+      const m = melds.find((g) => meldValue([...g, w], okey) >= 0 || meldValue([w, ...g], okey) >= 0);
+      if (!m) return null;
+      if (meldValue([...m, w], okey) >= 0) m.push(w);
+      else m.unshift(w);
+    }
+    return melds.every((m) => meldValue(m, okey) >= 0) ? { melds, skipped } : null;
+  };
+
   const dead = new Set<string>();
   const dfs = (idx: number): boolean => {
     if (--budget < 0) return false;
     while (idx < order.length && counts.get(order[idx]!)! === 0) idx++;
-    if (idx >= order.length) return true;
+    if (idx >= order.length) return (result = build()) !== null;
     const memo = `${idx}|${wildsLeft}|${skipsLeft}|${order.slice(idx).map((x) => counts.get(x)).join("")}`;
     if (dead.has(memo)) return false;
     const k = order[idx]!;
@@ -188,27 +210,8 @@ function coverSearch(tiles: Tile[], okey: Face, skips: number): { melds: Tile[][
     dead.add(memo);
     return false;
   };
-  if (!dfs(0)) return null;
-
-  const pool = new Map([...byKey].map(([k, ts]) => [k, [...ts]]));
-  const wildPool = [...wilds];
-  let skipped = skippedKey ? pool.get(skippedKey)!.pop()! : null;
-  const melds = chosen.map((cand) => cand.map((k) => (k ? pool.get(k)!.pop()! : wildPool.pop()!)));
-  // Spare wilds extend any meld that can take them, or are the one left out.
-  for (const w of wildPool) {
-    const m = melds.find((g) => meldValue([...g, w], okey) >= 0 || meldValue([w, ...g], okey) >= 0);
-    if (!m) {
-      if (skips > 0 && !skipped) {
-        skipped = w;
-        continue;
-      }
-      return null;
-    }
-    if (meldValue([...m, w], okey) >= 0) m.push(w);
-    else m.unshift(w);
-  }
-  if (skips > 0 && !skipped) return null;
-  return melds.every((m) => meldValue(m, okey) >= 0) ? { melds, skipped } : null;
+  dfs(0);
+  return result;
 }
 
 /** How a 14-tile hand wins, preferring the higher scoring seven pairs. */

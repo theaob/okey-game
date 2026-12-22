@@ -5,7 +5,7 @@ import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
-import { type HtmlText, htmlButton, htmlText } from "./html";
+import { type HtmlButton, type HtmlText, htmlButton, htmlText } from "./html";
 import { endPausedGame, hasPausedGame, takePausedGame } from "./session";
 import { saveSettings, settings } from "./settings";
 import { type ButtonTone, centerOnTallScreens, topY, fitCamera } from "./ui";
@@ -13,6 +13,7 @@ import { type ButtonTone, centerOnTallScreens, topY, fitCamera } from "./ui";
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
   private msg: HtmlText | null = null;
+  private daily!: HtmlButton;
   private msgY = 440;
 
   constructor() {
@@ -34,6 +35,8 @@ export class MenuScene extends Phaser.Scene {
       this.button(GAME_W / 2, 240, 220, "Continue game", "red", () => {
         const p = takePausedGame();
         if (p) this.scene.start("game", { controller: p.controller, resume: p.resume });
+        // The online game closed while we were here.
+        else this.scene.restart();
       });
     }
     PLAYABLE_MODES.forEach((mode, i) => this.button(GAME_W / 2, 240 + paused + i * 40, 220, label(mode), paused ? "black" : "red", () => this.newGame(mode)));
@@ -42,21 +45,29 @@ export class MenuScene extends Phaser.Scene {
     htmlText(this, GAME_W / 2, 320 + dy, "Multiplayer", { size: 10, color: PAL.hint });
     this.button(GAME_W / 2, 344 + dy, 220, "Play online", "blue", () => (endPausedGame(), this.scene.start("lobby")));
     this.button(GAME_W / 2 - 56, 400 + dy, 106, "Shop", "black", () => this.scene.start("shop"));
-    this.button(GAME_W / 2 + 56, 400 + dy, 106, "Daily +50", "black", () => account.daily());
+    this.daily = htmlButton(this, GAME_W / 2 + 56, 400 + dy, 106, ...this.dailyArgs());
     this.toggle(GAME_W / 2 - 56, 456 + dy, "Sound", "sound");
     this.toggle(GAME_W / 2 + 56, 456 + dy, "Retro screen", "crt");
     htmlText(this, GAME_W / 2, 496, `v${__APP_VERSION__}`, { size: 8, color: PAL.hint, weight: 700, shadow: false });
 
     this.drawHeader();
     const offChange = account.onChange(() => this.drawHeader());
+    const offNotice = account.onNotice((m) => this.say(m, PAL.gold));
     const offErr = account.onError((m) => this.say(m, PAL.danger));
     this.events.once("shutdown", () => {
       offChange();
+      offNotice();
       offErr();
     });
   }
 
+  private dailyArgs(): [string, () => void, boolean] {
+    const [label, ready] = account.dailyLabel("Daily +50");
+    return [label, () => account.daily(), ready];
+  }
+
   private drawHeader() {
+    this.daily.setLabel(...account.dailyLabel("Daily +50"));
     for (const o of this.header) o.destroy();
     const p = account.profile;
     const lv = levelFor(p.xp);

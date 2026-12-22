@@ -164,11 +164,14 @@ export class Match {
     return res;
   }
 
-  /** Let the AI play one full turn for a seat (bots, timeouts, dropped players). */
-  playBot(seat: number): void {
+  /**
+   * Let the AI play one full turn for a seat (bots, timeouts, dropped players).
+   * mayDeclare: whether it may announce going pairs, which binds the seat for the round.
+   */
+  playBot(seat: number, mayDeclare = true): void {
     if (this.over || this.round.current !== seat) return;
     if (this.round instanceof ClassicRound) {
-      playClassicAiTurn(this.round, seat);
+      playClassicAiTurn(this.round, seat, mayDeclare);
       this.settle();
       return;
     }

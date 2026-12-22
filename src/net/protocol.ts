@@ -31,7 +31,8 @@ export type ClientMsg =
 export type ServerMsg =
   | { t: "welcome"; token: string }
   | { t: "room"; code: string; seats: (SeatSummary | null)[]; you: number; started: boolean; mode: GameMode; quick?: boolean; startsIn?: number | null }
-  | { t: "state"; view: TableView }
+  /** now: the server's clock, so clients can correct view.turnDeadline for their own. */
+  | { t: "state"; view: TableView; now?: number }
   | { t: "error"; msg: string }
   | { t: "left" }
   | { t: "profile"; profile: Profile }
@@ -42,6 +43,8 @@ export type ServerMsg =
 export const TURN_MS = 30_000;
 export const BOT_DELAY_MS = 800;
 export const DROPPED_DELAY_MS = 2_000;
+/** A running game waits this long for someone to return after every player dropped. */
+export const EMPTY_ROOM_MS = 180_000;
 export const NEXT_ROUND_MS = 15_000;
 /** Every round opens with a dealing animation; nobody may act until it ends. */
 export const DEAL_MS = 2_000;

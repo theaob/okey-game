@@ -254,6 +254,11 @@ export class GameScene extends Phaser.Scene {
     this.pairsBtn = null;
     this.sheet = [];
     this.sheetKind = null;
+    this.picker = [];
+    this.thrown = null;
+    // The scene object is reused, so a new game must not see the last one's table.
+    this.v = undefined as unknown as TableView;
+    if (!data.resume) this.reportedNames.clear();
   }
 
   create() {
@@ -352,6 +357,10 @@ export class GameScene extends Phaser.Scene {
 
     this.ctl.onUpdate = (v) => this.update_(v);
     this.ctl.onError = (msg) => this.say(msg, PAL.danger, true);
+    this.ctl.onGone = () => {
+      this.say("This game has closed", PAL.danger, true);
+      this.time.delayedCall(1800, () => this.scene.start("menu"));
+    };
     if (this.ctl.view) this.update_(this.ctl.view);
     if (this.ctl instanceof LocalController && !this.resumed) this.ctl.start();
     else if (this.resumed) this.ctl.resume();
@@ -532,7 +541,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.myTurn("discard")) return;
     if (this.classic) {
       // Go out, throwing an okey when possible since that scores double.
-      const t = finishingDiscard([...this.tiles.values()], v.okey);
+      const t = finishingDiscard([...this.tiles.values()], v.okey, !!v.declaredPairs?.[v.seat]);
       if (t) this.ctl.act({ type: "finish", id: t.id });
       return;
     }
@@ -1557,6 +1566,8 @@ export class GameScene extends Phaser.Scene {
       for (const gr of f.groups) {
         for (const t of gr) {
           g.push(this.add.image(x, 182, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(k * tileScale()).setDepth(D + 2));
+          // Star the okeys, or a red 8 standing in for a 12 looks like a mistake.
+          if (isWild(t, v.okey)) g.push(this.add.image(x + (MINI_W * k) / 2, 181, "okey-mark").setDepth(D + 3));
           x += MINI_W * k;
         }
         x += gap * k;
@@ -1577,8 +1588,11 @@ export class GameScene extends Phaser.Scene {
     let next = "Next round";
     if (this.classic) {
       const best = Math.max(...v.totals);
-      const leader = v.totals.indexOf(best);
-      note = v.gameOver ? `Game over: ${leader === v.seat ? "you win" : `${short(v.names[leader]!)} wins`}` : "Game ends at 0 points";
+      const leaders = v.totals.flatMap((t, p) => (t === best ? [p] : []));
+      const who = leaders.map((p) => (p === v.seat ? "you" : short(v.names[p]!)));
+      const result =
+        leaders.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)} tie` : leaders[0] === v.seat ? "you win" : `${who[0]} wins`;
+      note = v.gameOver ? `Game over: ${result}` : "Game ends at 0 points";
       if (v.gameOver) next = "New game";
     }
     g.push(makeLabel(this, 144, 290 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
