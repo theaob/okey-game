@@ -12,6 +12,9 @@ services:
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
       # Contact address on the /privacy page linked from Google Play: CONTACT_EMAIL=<address>
       CONTACT_EMAIL: "${CONTACT_EMAIL:-}"
+      # Google Play Games sign-in, from the game server credential (see README).
+      PLAY_GAMES_CLIENT_ID: "${PLAY_GAMES_CLIENT_ID:-}"
+      PLAY_GAMES_CLIENT_SECRET: "${PLAY_GAMES_CLIENT_SECRET:-}"
       DATA_DIR: /data
     volumes:
       # Profiles, reports and name bans; without this they're lost on every update.

@@ -23,10 +23,10 @@ export type ClientMsg =
   | { t: "buy"; item: string }
   | { t: "equip"; item: string }
   | { t: "daily" }
-  /** Ask for the code that brings this profile back after a reinstall. */
-  | { t: "recovery" }
-  /** Become the player behind a recovery code. */
-  | { t: "restore"; code: string }
+  /** Play Games signed this player in; code proves who they are to the server, once. */
+  | { t: "playGames"; code: string }
+  /** Switch to the saved progress the server just reported. */
+  | { t: "useSaved" }
   | { t: "solo"; won: boolean }
   | { t: "iap"; product: string; token: string }
   | { t: "gift"; to: number; gift: string }
@@ -43,7 +43,14 @@ export type ServerMsg =
   | { t: "gift"; from: number; to: number; gift: string }
   /** Sent with a requested profile: the running game that still has this player's seat, if any. */
   | { t: "seat"; code: string | null }
-  | { t: "recovery"; code: string }
+  /**
+   * Answer to playGames. linked: this progress is kept with their Google account.
+   * saved: the account already has other progress, theirs to switch to.
+   * taken: this progress is already kept with a different Google account.
+   * off: the server isn't set up for it, or Google couldn't be asked.
+   */
+  | { t: "playGames"; state: "linked" | "taken" | "off" }
+  | { t: "playGames"; state: "saved"; level: number; coins: number }
   /** The restored player's token: say hello with it from now on. */
   | { t: "restored"; token: string }
   | { t: "iapDone"; token: string; ok: boolean }

@@ -1,6 +1,7 @@
 import { Profile, REWARDS, dailyWait, equipItem, normalizeProfile } from "../core/economy";
 import type { ClientMsg, ServerMsg } from "../net/protocol";
 import { t } from "./i18n";
+import { playGamesAvailable, playGamesCode } from "./playGames";
 import { serverUrl, storedToken } from "./net";
 
 type Pending = { product: string; token: string };
@@ -16,8 +17,15 @@ class Account {
   private listeners = new Set<(p: Profile) => void>();
   /** Code of an online game that still has our seat, to offer going back to it. */
   seat: string | null = null;
-  /** Code that brings this progress back after a reinstall, once asked for. */
-  recovery: string | null = null;
+  /**
+   * Whether progress is kept with a Google Play Games account: unknown until asked,
+   * out = nobody signed in, none = not offered here (browser, or not set up).
+   */
+  google: "unknown" | "none" | "out" | "linked" | "taken" | "saved" = "unknown";
+  /** The player tapped sign in and is waiting to hear how it went. */
+  private asked = false;
+  /** Other progress found on that account, when google is "saved". */
+  saved: { level: number; coins: number } | null = null;
   /** The online game we last left on purpose. */
   leftGame: string | null = null;
   private seatListeners = new Set<() => void>();
@@ -57,13 +65,33 @@ class Account {
     if (this.online) this.raw({ t: "profile" });
   }
 
-  askRecovery() {
-    this.send({ t: "recovery" });
+  /**
+   * Keep progress with the player's Google Play Games account, so a reinstall finds it
+   * again. Silent at start; ask = true (from a button) may show Google's sign-in.
+   */
+  async signIn(ask = false) {
+    if (!(await playGamesAvailable())) return this.setGoogle("none");
+    this.asked = ask;
+    try {
+      const code = await playGamesCode(ask);
+      if (!code) return this.setGoogle("out");
+      if (this.online) this.raw({ t: "playGames", code });
+      else if (ask) this.fail("offline: connect to the internet");
+    } catch (e) {
+      console.warn("play games:", e);
+      this.setGoogle("out");
+      if (ask) this.fail("could not sign in, try again");
+    }
   }
 
-  /** Swap this phone's progress for the one behind a recovery code. */
-  restore(code: string) {
-    this.send({ t: "restore", code });
+  /** Swap this phone's progress for what the Google account has. */
+  useSaved() {
+    this.send({ t: "useSaved" });
+  }
+
+  private setGoogle(state: Account["google"]) {
+    this.google = state;
+    this.emit();
   }
 
   connect(): void {
@@ -81,6 +109,7 @@ class Account {
       this.raw({ t: "profile" });
       for (const p of this.pending()) this.raw({ t: "iap", product: p.product, token: p.token });
       this.emit();
+      if (this.google === "unknown") void this.signIn();
     };
     ws.onmessage = (e) => this.receive(JSON.parse(String(e.data)) as ServerMsg);
     ws.onclose = () => {
@@ -165,12 +194,16 @@ class Account {
       // The server may not have heard yet that we left.
       this.seat = m.code === this.leftGame ? null : m.code;
       for (const fn of this.seatListeners) fn();
-    } else if (m.t === "recovery") {
-      this.recovery = m.code;
-      this.emit();
+    } else if (m.t === "playGames") {
+      this.saved = m.state === "saved" ? { level: m.level, coins: m.coins } : null;
+      this.setGoogle(m.state === "off" ? "out" : m.state);
+      if (m.state === "off" && this.asked) this.fail("could not sign in, try again");
+      this.asked = false;
+      if (m.state === "saved") for (const fn of this.noticeListeners) fn(t("Saved progress found: see Settings"));
     } else if (m.t === "restored") {
       localStorage.setItem("okey.token", m.token);
-      this.recovery = null;
+      this.google = "linked";
+      this.saved = null;
       this.seat = null;
       // Say hello again as the restored player; the server then sends their profile.
       if (this.ws) {

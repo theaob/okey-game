@@ -28,7 +28,7 @@ const EN = (mail: string) => `
 <h2>What the game stores</h2>
 <ul>
 <li><b>Player ID.</b> On first launch the game makes a random ID on your phone. It is not your phone's hardware ID or advertising ID. The game server uses it to keep your coins and items.</li>
-<li><b>Recovery code.</b> If you ask for one in Settings, the server makes a random code and stores it with your player ID, so you can get your coins and items back after reinstalling. Anyone who has the code can use your profile, so keep it private.</li>
+<li><b>Google Play Games ID.</b> If you are signed in to Google Play Games, the server stores your Play Games player ID with your player ID, so your coins and items come back after you reinstall. The game does not get your email address, and does not store your Play Games name or picture.</li>
 <li><b>Nickname.</b> The name you type to play online (letters and numbers only). Other players at your table see it. If you don't type one, you play as "PLAYER".</li>
 <li><b>Game progress.</b> Coins, experience and level, rounds played and won, items you own and use (tile, table and rack styles), and when you last collected a daily reward. Other players at your table see the styles you use.</li>
 <li><b>Purchases.</b> When you buy coins, Google Play gives the game a purchase token and the product ID. The server checks them with Google and stores the token so each purchase is credited once. Your payment details are handled by Google; the game never sees them.</li>
@@ -43,7 +43,7 @@ const EN = (mail: string) => `
 <h2>Who else gets it</h2>
 <ul>
 <li><b>Other players</b> see your nickname and the styles you use while you share a table.</li>
-<li><b>Google</b> receives purchase tokens so the server can verify purchases (Google Play Billing). Google's own privacy policy applies to Google Play.</li>
+<li><b>Google</b> receives purchase tokens so the server can verify purchases (Google Play Billing), and signs you in to Google Play Games. Google's own privacy policy applies to Google Play.</li>
 <li><b>Our hosting provider</b> runs the server that stores the data above, on our behalf.</li>
 </ul>
 <p>We may share data if the law requires it.</p>
@@ -72,7 +72,7 @@ const TR = (mail: string) => `
 <h2>Oyun neleri saklar</h2>
 <ul>
 <li><b>Oyuncu kimliği.</b> Oyun ilk açıldığında telefonunda rastgele bir kimlik üretir. Bu, telefonunun donanım kimliği ya da reklam kimliği değildir. Oyun sunucusu jetonlarını ve eşyalarını bununla tutar.</li>
-<li><b>Kurtarma kodu.</b> Ayarlar'dan istersen sunucu rastgele bir kod üretir ve oyuncu kimliğinle birlikte saklar. Böylece oyunu yeniden kurduğunda jetonlarını ve eşyalarını geri alabilirsin. Kodu bilen herkes profilini kullanabilir, bu yüzden kimseyle paylaşma.</li>
+<li><b>Google Play Games kimliği.</b> Google Play Games'te oturumun açıksa sunucu Play Games oyuncu kimliğini oyuncu kimliğinle birlikte saklar. Böylece oyunu yeniden kurduğunda jetonların ve eşyaların geri gelir. Oyun e-posta adresini almaz; Play Games adını ve resmini saklamaz.</li>
 <li><b>Takma ad.</b> Çevrim içi oynamak için yazdığın ad (yalnızca harf ve rakam). Masandaki diğer oyuncular onu görür. Ad yazmazsan "PLAYER" olarak oynarsın.</li>
 <li><b>Oyun ilerlemesi.</b> Jetonlar, deneyim ve seviye, oynanan ve kazanılan eller, sahip olduğun ve kullandığın eşyalar (taş, masa ve ıstaka görünümleri) ve günlük ödülü en son ne zaman aldığın. Masandaki oyuncular kullandığın görünümleri görür.</li>
 <li><b>Satın almalar.</b> Jeton aldığında Google Play oyuna bir satın alma anahtarı ve ürün kimliği verir. Sunucu bunları Google ile doğrular ve her satın almanın bir kez yüklenmesi için anahtarı saklar. Ödeme bilgilerin Google'dadır; oyun onları hiç görmez.</li>
@@ -87,7 +87,7 @@ const TR = (mail: string) => `
 <h2>Başka kimler görür</h2>
 <ul>
 <li><b>Diğer oyuncular</b> aynı masadayken takma adını ve kullandığın görünümleri görür.</li>
-<li><b>Google</b>, sunucunun satın almaları doğrulayabilmesi için satın alma anahtarlarını alır (Google Play Faturalandırma). Google Play için Google'ın kendi gizlilik politikası geçerlidir.</li>
+<li><b>Google</b>, sunucunun satın almaları doğrulayabilmesi için satın alma anahtarlarını alır (Google Play Faturalandırma) ve Google Play Games girişini yapar. Google Play için Google'ın kendi gizlilik politikası geçerlidir.</li>
 <li><b>Barındırma sağlayıcımız</b>, yukarıdaki verileri saklayan sunucuyu bizim adımıza çalıştırır.</li>
 </ul>
 <p>Yasa gerektirirse verileri paylaşabiliriz.</p>

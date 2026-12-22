@@ -1,4 +1,4 @@
-import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, rackSkinOf } from "../src/core/economy";
+import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, isFresh, levelFor, rackSkinOf } from "../src/core/economy";
 import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
@@ -7,6 +7,7 @@ import {
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
 import { ModerationStore } from "./moderation";
+import { type PlayGamesCheck, noPlayGames } from "./playGames";
 import { CODE_CHARS, ProfileStore } from "./profiles";
 
 /** Anything that can receive messages (a WebSocket in production, a stub in tests). */
@@ -28,8 +29,6 @@ interface Seat {
 /** What a player whose nickname was banned is called. */
 export const BANNED_NAME = "PLAYER";
 const BOT_NAMES = ["BOT ARDA", "BOT CEM", "BOT EFE", "BOT IPEK"];
-/** Wrong recovery codes one connection may try. */
-const MAX_RESTORE_TRIES = 5;
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown;
@@ -326,6 +325,7 @@ export class Lobby {
     readonly store: ProfileStore = new ProfileStore(null),
     readonly verifier: PurchaseVerifier = noVerifier,
     readonly moderation: ModerationStore = new ModerationStore(null),
+    readonly playGames: PlayGamesCheck = noPlayGames,
   ) {}
 
   /** Bans or unbans a player's nickname; a banned player is shown as PLAYER right away. */
@@ -373,7 +373,8 @@ export class Session {
   token = "";
   name = "PLAYER";
   room: Room | null = null;
-  private restoreTries = 0;
+  /** Token of other progress found for this player's Google account, if they want it. */
+  private saved: string | null = null;
   constructor(private lobby: Lobby, private conn: Conn, private makeToken: () => string) {}
 
   receive(raw: string): void {
@@ -399,6 +400,7 @@ export class Session {
     if (msg.t === "hello") {
       // A new identity can't keep the old one's seat.
       if (this.room) this.leave();
+      this.saved = null;
       this.token = typeof msg.token === "string" && /^[a-z0-9]{16,40}$/.test(msg.token) ? msg.token : this.makeToken();
       this.name = String(msg.name ?? "").normalize("NFD").toUpperCase().replace(/[^A-Z0-9 ]/g, "").trim().slice(0, 10) || "PLAYER";
       if (this.lobby.moderation.isBanned(this.token)) this.name = BANNED_NAME;
@@ -445,19 +447,30 @@ export class Session {
         this.conn.send({ t: "profile", profile: p });
         this.conn.send({ t: "seat", code: this.lobby.seatFor(this.token) });
         return null;
-      case "recovery":
-        this.conn.send({ t: "recovery", code: store.recoveryCode(this.token) });
-        return null;
-      case "restore": {
-        if (this.restoreTries >= MAX_RESTORE_TRIES) return "too many tries, come back later";
-        const token = store.tokenForRecovery(String(msg.code ?? ""));
-        if (!token) {
-          this.restoreTries++;
-          return "code not found";
-        }
-        this.conn.send({ t: "restored", token });
+      case "playGames": {
+        const token = this.token;
+        void this.lobby.playGames.playerId(String(msg.code ?? "")).then(
+          (id) => {
+            // They may have said hello as someone else while Google was answering.
+            if (this.token !== token) return;
+            const kept = store.linkGoogle(id, token);
+            if (!kept) return this.conn.send({ t: "playGames", state: "taken" });
+            if (kept === token) return this.conn.send({ t: "playGames", state: "linked" });
+            this.saved = kept;
+            // Nothing to lose on a fresh install, so go straight back to the old progress.
+            if (isFresh(store.get(token))) return this.useSaved();
+            const old = store.get(kept);
+            this.conn.send({ t: "playGames", state: "saved", level: levelFor(old.xp), coins: old.coins });
+          },
+          (e: unknown) => {
+            console.error("play games check failed:", e instanceof Error ? e.message : e);
+            if (this.token === token) this.conn.send({ t: "playGames", state: "off" });
+          },
+        );
         return null;
       }
+      case "useSaved":
+        return this.useSaved();
       case "buy":
         return done(buyItem(p, String(msg.item)));
       case "equip":
@@ -499,6 +512,13 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private useSaved(): string | null {
+    if (!this.saved) return "no saved progress";
+    this.conn.send({ t: "restored", token: this.saved });
+    this.saved = null;
+    return null;
   }
 
   /** quit = the player chose to go; otherwise their connection dropped. */

@@ -457,34 +457,73 @@ describe("players who stop responding", () => {
   });
 });
 
-describe("recovery codes", () => {
-  it("bring a profile back on a new install", () => {
-    const lobby = new Lobby(new FakeTimers());
+describe("keeping progress with Google Play Games", () => {
+  /** Stands in for Google: code "code-x" belongs to player "x". */
+  const check = {
+    playerId: async (code: string) => {
+      if (!code.startsWith("code-")) throw new Error("bad code");
+      return code.slice(5);
+    },
+  };
+  const world = () => new Lobby(new FakeTimers(), undefined, undefined, undefined, check);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it("brings the profile back on a new install", async () => {
+    const lobby = world();
     const old = client(lobby, "aaaaaaaaaaaaaaaa", "A");
-    old.send({ t: "daily" });
-    old.send({ t: "recovery" });
-    const code = old.last("recovery")!.code;
-    expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
-    old.send({ t: "recovery" });
-    expect(old.last("recovery")!.code).toBe(code);
+    old.send({ t: "solo", won: true });
+    old.send({ t: "playGames", code: "code-onur" });
+    await settle();
+    expect(old.last("playGames")).toEqual({ t: "playGames", state: "linked" });
 
     const fresh = client(lobby, "bbbbbbbbbbbbbbbb", "B");
-    fresh.send({ t: "restore", code: code.replaceAll("-", "").toLowerCase() });
-    const token = fresh.last("restored")!.token;
-    const again = client(lobby, token, "B");
-    again.send({ t: "profile" });
-    expect(again.last("profile")!.profile.coins).toBe(150);
+    fresh.send({ t: "playGames", code: "code-onur" });
+    await settle();
+    expect(fresh.last("restored")!.token).toBe("aaaaaaaaaaaaaaaa");
   });
 
-  it("can't be guessed at length", () => {
-    const a = client(new Lobby(new FakeTimers()), "aaaaaaaaaaaaaaaa", "A");
-    for (let i = 0; i < 5; i++) a.send({ t: "restore", code: "AAAABBBBCCCC" });
-    expect(a.last("error")!.msg).toBe("code not found");
-    a.send({ t: "restore", code: "AAAABBBBCCCC" });
-    expect(a.last("error")!.msg).toMatch(/too many/);
+  it("asks before replacing progress made on the new install", async () => {
+    const lobby = world();
+    const old = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    old.send({ t: "playGames", code: "code-onur" });
+    await settle();
+    const other = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    other.send({ t: "solo", won: true });
+    other.send({ t: "useSaved" });
+    expect(other.last("error")!.msg).toBe("no saved progress");
+    other.send({ t: "playGames", code: "code-onur" });
+    await settle();
+    expect(other.last("restored")).toBeUndefined();
+    expect(other.last("playGames")).toEqual({ t: "playGames", state: "saved", level: 1, coins: 100 });
+    other.send({ t: "useSaved" });
+    expect(other.last("restored")!.token).toBe("aaaaaaaaaaaaaaaa");
   });
 
-  it("survive a server restart", async () => {
+  it("gives nothing away for a code Google doesn't accept, or without the setup", async () => {
+    for (const lobby of [world(), new Lobby(new FakeTimers())]) {
+      const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+      a.send({ t: "playGames", code: "forged" });
+      await settle();
+      expect(a.last("playGames")).toEqual({ t: "playGames", state: "off" });
+      expect(a.last("restored")).toBeUndefined();
+    }
+  });
+
+  it("doesn't let a second account take over a profile", async () => {
+    const lobby = world();
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "playGames", code: "code-first" });
+    await settle();
+    a.send({ t: "playGames", code: "code-second" });
+    await settle();
+    expect(a.last("playGames")).toEqual({ t: "playGames", state: "taken" });
+    const c = client(lobby, "cccccccccccccccc", "C");
+    c.send({ t: "playGames", code: "code-second" });
+    await settle();
+    expect(c.last("restored")).toBeUndefined();
+  });
+
+  it("survives a server restart", async () => {
     const { mkdtempSync, rmSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
@@ -492,10 +531,10 @@ describe("recovery codes", () => {
     const dir = mkdtempSync(join(tmpdir(), "okey-"));
     const file = join(dir, "profiles.json");
     const one = new ProfileStore(file);
-    const code = one.recoveryCode("aaaaaaaaaaaaaaaa");
+    one.linkGoogle("onur", "aaaaaaaaaaaaaaaa");
     one.close();
     const two = new ProfileStore(file);
-    expect(two.tokenForRecovery(code)).toBe("aaaaaaaaaaaaaaaa");
+    expect(two.linkGoogle("onur", "bbbbbbbbbbbbbbbb")).toBe("aaaaaaaaaaaaaaaa");
     two.close();
     rmSync(dir, { recursive: true });
   });
