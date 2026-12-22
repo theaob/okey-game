@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: read
+  # deploy-pages lists this run's artifacts to find the site.
+  actions: read
   pages: write
   id-token: write
 
@@ -36,7 +38,7 @@ jobs:
           CONTACT_EMAIL: ${{ vars.CONTACT_EMAIL }}
         run: npx tsx tools/pages/build.ts site
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: site
       - id: deploy
