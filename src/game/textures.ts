@@ -100,7 +100,7 @@ export function fitWorld(landscape: boolean, viewW: number, viewH: number): { w:
   return { w: GAME_W, h: GAME_H };
 }
 
-function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+export function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -109,7 +109,7 @@ function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContex
   return [c, ctx];
 }
 
-function rect(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number) {
+export function rect(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
 }
@@ -118,7 +118,7 @@ function rect(ctx: CanvasRenderingContext2D, color: string, x: number, y: number
  * Cel-shaded block: ink outline with clipped corners, flat highlight band on top,
  * flat body, and a hard shadow band at the bottom for thickness.
  */
-function celBlock(
+export function celBlock(
   ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
   hi: string, base: string, shade: string, deep: string, thick: number,
 ) {
@@ -266,12 +266,17 @@ export function drawRack(ctx: CanvasRenderingContext2D, k: RackSkin, w: number, 
   if (k.gloss) {
     // Two slanted shines across the lacquer.
     for (const x0 of [w * 0.18, w * 0.62])
-      for (let y = 2; y < h - 6; y++) rect(ctx, k.gloss, Math.round(x0 + (h - y) * 0.6), y, y % 2 ? 6 : 5, 1);
+      for (let y = 2; y < h - 6; y++) {
+        const x = Math.round(x0 + (h - y) * 0.6);
+        if (x < w - 8) rect(ctx, k.gloss, x, y, y % 2 ? 6 : 5, 1);
+      }
   }
   if (k.grain) {
-    for (let i = 0; i * 31 + 10 < w - 12; i++) {
-      const x = 10 + i * 31;
-      const y = 3 + (i % 3) * 9;
+    // Big boards repeat the grain all the way down, shifted so it doesn't line up.
+    const rows = h > 100 ? Math.floor((h - 16) / 27) : 1;
+    for (let j = 0; j < rows; j++) for (let i = 0; i * 31 + 10 + (j % 2) * 15 < w - 24 + (rows === 1 ? 12 : 0); i++) {
+      const x = 10 + i * 31 + (j % 2) * 15;
+      const y = 3 + ((i + j) % 3) * 9 + j * 27;
       rect(ctx, k.grain, x, y, 12, 1);
       if (k.fleck) {
         rect(ctx, k.grain, x + 12, y + 1, 9, 1); // longer, wavier grain
@@ -331,16 +336,15 @@ export function rackKey(scene: Phaser.Scene, id: string | undefined): string {
   return key;
 }
 
-/** A short single-row piece of a rack, for shop previews. */
-export function rackPreviewKey(scene: Phaser.Scene, id: string): string {
-  const key = `rack-preview:${id}`;
+/** A narrower rack for shop previews; `rows` are the tops of its tile rows. */
+export function rackPreviewKey(scene: Phaser.Scene, id: string, w: number, h: number, rows: number[]): string {
+  const key = `rack-preview:${id}:${w}x${h}`;
   if (scene.textures.exists(key)) return key;
-  const [cv, ctx] = canvas(54, 40);
-  drawRack(ctx, rackSkin(id), 54, 40, [3]);
+  const [cv, ctx] = canvas(w, h);
+  drawRack(ctx, rackSkin(id), w, h, rows);
   scene.textures.addCanvas(key, cv);
   return key;
 }
-
 export const RACK_W = 284;
 export const RACK_H = 78;
 /** Top of each tile row, from the top of the rack. */
@@ -474,22 +478,22 @@ export function buildTextures(scene: Phaser.Scene) {
 /** Font size in game pixels for a text "scale" (2 = normal, 1 = small, 3+ = big). */
 export const fontSize = (scale: number) => (scale <= 1 ? 9 : scale === 2 ? 12 : 6 * scale);
 
-function fontCss(scale: number, res: number, weight = 800): string {
-  return `${fontWeight(weight)} ${fontSize(scale) * res}px ${UI_FONT}`;
+export function fontCss(px: number, weight = 800): string {
+  return `${fontWeight(weight)} ${px}px ${UI_FONT}`;
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 /** Width of a label in game pixels. */
 export function labelWidth(s: string, scale = 2): number {
   measureCtx ??= document.createElement("canvas").getContext("2d")!;
-  measureCtx.font = fontCss(scale, 1);
+  measureCtx.font = fontCss(fontSize(scale));
   return Math.ceil(measureCtx.measureText(s).width) + 2;
 }
 
 /** Draw smooth text centered on (cx, cy) with an ink outline; coordinates in canvas pixels. */
 function paintText(ctx: CanvasRenderingContext2D, s: string, cx: number, cy: number, color: string, scale: number, res: number, outline?: string) {
   ctx.save();
-  ctx.font = fontCss(scale, res);
+  ctx.font = fontCss(fontSize(scale) * res);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
@@ -512,7 +516,7 @@ function upscale(src: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 /** Upload a hi-res canvas as a smooth (linear filtered) texture. */
-function addHiRes(scene: Phaser.Scene, key: string, cv: HTMLCanvasElement) {
+export function addHiRes(scene: Phaser.Scene, key: string, cv: HTMLCanvasElement) {
   scene.textures.addCanvas(key, cv)?.setFilter(Phaser.Textures.FilterMode.LINEAR);
 }
 
@@ -537,18 +541,25 @@ export const BUTTON_SHADOW = 2;
 /**
  * Button looks. Menu buttons are okey tiles: an ivory face with a thick bevelled edge and the
  * label printed in one of the tile number colors. "action" is the orange block used on the
- * table itself, so in-game controls don't get mistaken for tiles in the rack.
+ * table itself, so in-game controls don't get mistaken for tiles in the rack; "finish" is its
+ * red version for going out. "wood" is for quiet buttons: closed tabs, leaving a room.
  */
-export type ButtonTone = "red" | "blue" | "black" | "action";
+export type ButtonTone = "red" | "blue" | "black" | "action" | "finish" | "wood";
 
 /** Label ink per tone: [main, shadow]. Slightly darker than tile numbers so text stays readable. */
-const BUTTON_INK: Record<Exclude<ButtonTone, "action">, [string, string]> = {
+export const BUTTON_INK: Record<Exclude<ButtonTone, "action" | "finish" | "wood">, [string, string]> = {
   red: ["#c8302a", "#e8b8a4"],
   blue: ["#2a62c4", "#b4c4e0"],
   black: ["#2a2a34", "#c8b896"],
 };
+/** Colored blocks: [hi, base, shade]. */
+const BLOCK: Record<"action" | "finish" | "wood", [string, string, string]> = {
+  action: [PAL.btnHi, PAL.btn, PAL.btnShade],
+  finish: ["#f0716a", "#cf3a32", "#8e1d1a"],
+  wood: [PAL.woodHi, PAL.wood, PAL.woodDeep],
+};
 /** A disabled tile: greyed ivory, like a tile left face up in the sun. */
-const TILE_OFF: [string, string, string, string] = ["#e4dccb", "#cfc6b2", "#ab9f88", "#837764"];
+export const TILE_OFF: [string, string, string, string] = ["#e4dccb", "#cfc6b2", "#ab9f88", "#837764"];
 
 export function buttonTexture(scene: Phaser.Scene, label: string, w: number, enabled: boolean, scale = 2, tone: ButtonTone = "black"): string {
   // Shrink text that would not fit rather than overflow the button.
@@ -563,8 +574,9 @@ export function buttonTexture(scene: Phaser.Scene, label: string, w: number, ena
   const [px, pctx] = canvas(w + S, h + S);
   const cx = (w * R) / 2;
   const cy = ((h - thick) * R) / 2 + R * 0.5;
-  if (tone === "action") {
-    if (enabled) celBlock(pctx, 0, 0, w, h, PAL.btnHi, PAL.btn, PAL.btnShade, PAL.ink, thick);
+  if (tone === "action" || tone === "finish" || tone === "wood") {
+    const [hi, base, shade] = BLOCK[tone];
+    if (enabled) celBlock(pctx, 0, 0, w, h, hi, base, shade, PAL.ink, thick);
     else celBlock(pctx, 0, 0, w, h, PAL.btnOffHi, PAL.btnOff, PAL.btnOffShade, PAL.ink, thick);
     const [cv, ctx] = canvas((w + S) * R, (h + S) * R);
     ctx.drawImage(px, 0, 0, (w + S) * R, (h + S) * R);
@@ -581,12 +593,12 @@ export function buttonTexture(scene: Phaser.Scene, label: string, w: number, ena
   rect(pctx, shade, 1, h - 1 - edge, w - 2, edge - 1);
   rect(pctx, deep, 1, h - 2, w - 2, 1);
   rect(pctx, hi, 2, h - 1 - edge, w - 4, 1);
-  const [ink, inkShade] = enabled ? BUTTON_INK[tone] : ["#8f8572", "#e8e0cf"];
+  const [ink, inkShade] = enabled ? BUTTON_INK[tone] : ["#6b6250", "#e8e0cf"];
   const [cv, ctx] = canvas((w + S) * R, (h + S) * R);
   ctx.drawImage(px, 0, 0, (w + S) * R, (h + S) * R);
   if (label) {
     ctx.save();
-    ctx.font = fontCss(scale, R);
+    ctx.font = fontCss(fontSize(scale) * R);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const ty = ((h - edge) / 2) * R;
@@ -600,12 +612,12 @@ export function buttonTexture(scene: Phaser.Scene, label: string, w: number, ena
   return key;
 }
 
-/** A cel-shaded panel (for overlays and badges). */
-export function panelTexture(scene: Phaser.Scene, w: number, h: number, base = "#4a3a5a"): string {
+/** A cel-shaded wooden panel (for overlays and badges). */
+export function panelTexture(scene: Phaser.Scene, w: number, h: number, base: string = PAL.woodShade): string {
   const key = `panel-${w}-${h}-${base}`;
   if (scene.textures.exists(key)) return key;
   const [cv, ctx] = canvas(w, h);
-  celBlock(ctx, 0, 0, w, h, "#6a5880", base, "#2f243a", PAL.ink, 3);
+  celBlock(ctx, 0, 0, w, h, PAL.wood, base, PAL.woodDeep, PAL.ink, 3);
   scene.textures.addCanvas(key, cv);
   return key;
 }

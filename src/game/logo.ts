@@ -17,7 +17,7 @@ const FAN_R = 210;
  * over to the joker, then the "The AoB's Okey" wordmark pops in under it. The wordmark
  * is crisp DOM text (the UI font), cel-shaded with CSS, so it stays readable at any size.
  */
-export function drawLogo(scene: Phaser.Scene, cx: number, tilesY: number, wordY: number) {
+export function drawLogo(scene: Phaser.Scene, cx: number, tilesY: number, wordY = tilesY + 80) {
   injectCss();
   const tiles = drawTileFan(scene, cx, tilesY);
   const word = drawWordmark(scene, cx, wordY);
@@ -252,7 +252,7 @@ function drawWordmark(scene: Phaser.Scene, x: number, y: number): HTMLElement {
   rw.appendChild(ribbon);
   el.append(rw, word);
 
-  // Positioned in game coordinates like htmlText; 1em = 1 game pixel inside.
+  // Positioned in game coordinates; 1em = 1 game pixel inside.
   let alive = true;
   const place = () => {
     if (!alive) return;
