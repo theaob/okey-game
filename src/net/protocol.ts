@@ -23,6 +23,10 @@ export type ClientMsg =
   | { t: "buy"; item: string }
   | { t: "equip"; item: string }
   | { t: "daily" }
+  /** Ask for the code that brings this profile back after a reinstall. */
+  | { t: "recovery" }
+  /** Become the player behind a recovery code. */
+  | { t: "restore"; code: string }
   | { t: "solo"; won: boolean }
   | { t: "iap"; product: string; token: string }
   | { t: "gift"; to: number; gift: string }
@@ -37,10 +41,17 @@ export type ServerMsg =
   | { t: "left" }
   | { t: "profile"; profile: Profile }
   | { t: "gift"; from: number; to: number; gift: string }
+  /** Sent with a requested profile: the running game that still has this player's seat, if any. */
+  | { t: "seat"; code: string | null }
+  | { t: "recovery"; code: string }
+  /** The restored player's token: say hello with it from now on. */
+  | { t: "restored"; token: string }
   | { t: "iapDone"; token: string; ok: boolean }
   | { t: "reported"; seat: number };
 
 export const TURN_MS = 30_000;
+/** Turn limit for a player who let their last turn time out, until they play again. */
+export const IDLE_TURN_MS = 10_000;
 export const BOT_DELAY_MS = 800;
 export const DROPPED_DELAY_MS = 2_000;
 /** A running game waits this long for someone to return after every player dropped. */

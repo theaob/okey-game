@@ -7,7 +7,7 @@
  * to the developer email on the app's Google Play page.
  */
 
-const UPDATED = { en: "9 December 2026", tr: "9 Aralık 2026" };
+const UPDATED = { en: "22 December 2026", tr: "22 Aralık 2026" };
 
 function contact(lang: "en" | "tr", email: string | undefined): string {
   if (email) return `<a href="mailto:${esc(email)}">${esc(email)}</a>`;
@@ -28,11 +28,12 @@ const EN = (mail: string) => `
 <h2>What the game stores</h2>
 <ul>
 <li><b>Player ID.</b> On first launch the game makes a random ID on your phone. It is not your phone's hardware ID or advertising ID. The game server uses it to keep your coins and items.</li>
+<li><b>Recovery code.</b> If you ask for one in Settings, the server makes a random code and stores it with your player ID, so you can get your coins and items back after reinstalling. Anyone who has the code can use your profile, so keep it private.</li>
 <li><b>Nickname.</b> The name you type to play online (letters and numbers only). Other players at your table see it. If you don't type one, you play as "PLAYER".</li>
 <li><b>Game progress.</b> Coins, experience and level, rounds played and won, items you own and use (tile, table and rack styles), and when you last collected a daily reward. Other players at your table see the styles you use.</li>
 <li><b>Purchases.</b> When you buy coins, Google Play gives the game a purchase token and the product ID. The server checks them with Google and stores the token so each purchase is credited once. Your payment details are handled by Google; the game never sees them.</li>
 <li><b>Reports.</b> If you report a player's nickname, the server stores your player ID and nickname, the reported player's ID and nickname, and the time. They are used only to review and block offensive nicknames.</li>
-<li><b>On your phone.</b> Your nickname, player ID, a copy of your progress, your sound and screen settings, and unfinished purchases are kept in the app's own storage. Uninstalling the game or clearing its data removes them.</li>
+<li><b>On your phone.</b> Your nickname, player ID, a copy of your progress, your sound, screen and language settings, and unfinished purchases are kept in the app's own storage. Uninstalling the game or clearing its data removes them from the phone. If backup is on in your Android settings, Google may keep a copy in your Google account.</li>
 </ul>
 <p>Online play goes through our game server. To connect, your IP address reaches the server and its hosting provider, as with any internet service. The game does not save it with your player data.</p>
 
@@ -71,11 +72,12 @@ const TR = (mail: string) => `
 <h2>Oyun neleri saklar</h2>
 <ul>
 <li><b>Oyuncu kimliği.</b> Oyun ilk açıldığında telefonunda rastgele bir kimlik üretir. Bu, telefonunun donanım kimliği ya da reklam kimliği değildir. Oyun sunucusu jetonlarını ve eşyalarını bununla tutar.</li>
+<li><b>Kurtarma kodu.</b> Ayarlar'dan istersen sunucu rastgele bir kod üretir ve oyuncu kimliğinle birlikte saklar. Böylece oyunu yeniden kurduğunda jetonlarını ve eşyalarını geri alabilirsin. Kodu bilen herkes profilini kullanabilir, bu yüzden kimseyle paylaşma.</li>
 <li><b>Takma ad.</b> Çevrim içi oynamak için yazdığın ad (yalnızca harf ve rakam). Masandaki diğer oyuncular onu görür. Ad yazmazsan "PLAYER" olarak oynarsın.</li>
 <li><b>Oyun ilerlemesi.</b> Jetonlar, deneyim ve seviye, oynanan ve kazanılan eller, sahip olduğun ve kullandığın eşyalar (taş, masa ve ıstaka görünümleri) ve günlük ödülü en son ne zaman aldığın. Masandaki oyuncular kullandığın görünümleri görür.</li>
 <li><b>Satın almalar.</b> Jeton aldığında Google Play oyuna bir satın alma anahtarı ve ürün kimliği verir. Sunucu bunları Google ile doğrular ve her satın almanın bir kez yüklenmesi için anahtarı saklar. Ödeme bilgilerin Google'dadır; oyun onları hiç görmez.</li>
 <li><b>Şikâyetler.</b> Bir oyuncunun takma adını şikâyet edersen sunucu senin kimliğini ve adını, şikâyet edilen oyuncunun kimliğini ve adını ve zamanı saklar. Bunlar yalnızca uygunsuz adları incelemek ve engellemek için kullanılır.</li>
-<li><b>Telefonunda.</b> Takma adın, oyuncu kimliğin, ilerlemenin bir kopyası, ses ve ekran ayarların ve tamamlanmamış satın almalar uygulamanın kendi deposunda tutulur. Oyunu kaldırmak ya da verilerini silmek bunları siler.</li>
+<li><b>Telefonunda.</b> Takma adın, oyuncu kimliğin, ilerlemenin bir kopyası, ses, ekran ve dil ayarların ve tamamlanmamış satın almalar uygulamanın kendi deposunda tutulur. Oyunu kaldırmak ya da verilerini silmek bunları telefondan siler. Android ayarlarında yedekleme açıksa Google, hesabında bir kopya tutabilir.</li>
 </ul>
 <p>Çevrim içi oyun, oyun sunucumuz üzerinden yürür. Bağlanırken IP adresin, her internet hizmetinde olduğu gibi sunucuya ve barındırma sağlayıcısına ulaşır. Oyun bunu oyuncu verilerinle birlikte kaydetmez.</p>
 

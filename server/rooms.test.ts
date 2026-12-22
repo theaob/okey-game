@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEAL_MS, EMPTY_ROOM_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, type ServerMsg } from "../src/net/protocol";
+import { DEAL_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, TURN_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
 /** Manual clock so tests can fast-forward bot turns and timeouts. */
@@ -395,5 +395,108 @@ describe("purchases that can't be checked yet", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(a.last("iapDone")).toBeUndefined();
     expect(a.last("error")!.msg).toMatch(/try again/);
+  });
+});
+
+describe("going back to a game after the app closed", () => {
+  const started = () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    const code = a.last("room")!.code;
+    a.send({ t: "start" });
+    return { timers, lobby, a, code };
+  };
+
+  it("tells a returning player which game has their seat", () => {
+    const { lobby, a, code } = started();
+    a.s.leave();
+    const back = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    back.send({ t: "profile" });
+    expect(back.last("seat")!.code).toBe(code);
+    const other = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    other.send({ t: "profile" });
+    expect(other.last("seat")!.code).toBeNull();
+  });
+
+  it("doesn't offer a game they left, or gave up for another", () => {
+    const { lobby, a, code } = started();
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    a.s.leave();
+    const back = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    back.send({ t: "create" });
+    back.send({ t: "profile" });
+    expect(back.last("seat")!.code).toBeNull();
+    // Nobody else was in the old game, so it's gone.
+    b.send({ t: "join", code });
+    expect(b.last("error")!.msg).toBe("room not found");
+  });
+});
+
+describe("players who stop responding", () => {
+  it("gets short turns after a timeout, and full ones again after playing", () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    a.send({ t: "start" });
+    const left = () => a.last("state")!.view.turnDeadline! - timers.now();
+    const nextTurn = () => {
+      for (let i = 0; i < 200 && a.last("state")!.view.turnDeadline === null; i++) timers.advance(100);
+    };
+    nextTurn();
+    timers.advance(DEAL_MS);
+    expect(left()).toBeGreaterThan(IDLE_TURN_MS);
+    timers.advance(TURN_MS);
+    nextTurn();
+    expect(left()).toBeLessThanOrEqual(IDLE_TURN_MS);
+    a.send({ t: "act", action: { type: "drawPile" } });
+    expect(a.last("state")!.view.phase).toBe("discard");
+    expect(left()).toBe(TURN_MS);
+  });
+});
+
+describe("recovery codes", () => {
+  it("bring a profile back on a new install", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const old = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    old.send({ t: "daily" });
+    old.send({ t: "recovery" });
+    const code = old.last("recovery")!.code;
+    expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    old.send({ t: "recovery" });
+    expect(old.last("recovery")!.code).toBe(code);
+
+    const fresh = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    fresh.send({ t: "restore", code: code.replaceAll("-", "").toLowerCase() });
+    const token = fresh.last("restored")!.token;
+    const again = client(lobby, token, "B");
+    again.send({ t: "profile" });
+    expect(again.last("profile")!.profile.coins).toBe(150);
+  });
+
+  it("can't be guessed at length", () => {
+    const a = client(new Lobby(new FakeTimers()), "aaaaaaaaaaaaaaaa", "A");
+    for (let i = 0; i < 5; i++) a.send({ t: "restore", code: "AAAABBBBCCCC" });
+    expect(a.last("error")!.msg).toBe("code not found");
+    a.send({ t: "restore", code: "AAAABBBBCCCC" });
+    expect(a.last("error")!.msg).toMatch(/too many/);
+  });
+
+  it("survive a server restart", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { ProfileStore } = await import("./profiles");
+    const dir = mkdtempSync(join(tmpdir(), "okey-"));
+    const file = join(dir, "profiles.json");
+    const one = new ProfileStore(file);
+    const code = one.recoveryCode("aaaaaaaaaaaaaaaa");
+    one.close();
+    const two = new ProfileStore(file);
+    expect(two.tokenForRecovery(code)).toBe("aaaaaaaaaaaaaaaa");
+    two.close();
+    rmSync(dir, { recursive: true });
   });
 });

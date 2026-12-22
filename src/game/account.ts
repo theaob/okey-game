@@ -1,5 +1,6 @@
 import { Profile, REWARDS, dailyWait, equipItem, normalizeProfile } from "../core/economy";
 import type { ClientMsg, ServerMsg } from "../net/protocol";
+import { t } from "./i18n";
 import { serverUrl, storedToken } from "./net";
 
 type Pending = { product: string; token: string };
@@ -13,6 +14,13 @@ class Account {
   online = false;
   private ws: WebSocket | null = null;
   private listeners = new Set<(p: Profile) => void>();
+  /** Code of an online game that still has our seat, to offer going back to it. */
+  seat: string | null = null;
+  /** Code that brings this progress back after a reinstall, once asked for. */
+  recovery: string | null = null;
+  /** The online game we last left on purpose. */
+  leftGame: string | null = null;
+  private seatListeners = new Set<() => void>();
   private noticeListeners = new Set<(m: string) => void>();
   private errorListeners = new Set<(m: string) => void>();
   /** Asked for the daily bonus and waiting to hear back. */
@@ -37,6 +45,25 @@ class Account {
   onNotice(fn: (m: string) => void): () => void {
     this.noticeListeners.add(fn);
     return () => this.noticeListeners.delete(fn);
+  }
+
+  onSeat(fn: () => void): () => void {
+    this.seatListeners.add(fn);
+    return () => this.seatListeners.delete(fn);
+  }
+
+  /** Ask for the latest profile, and whether an online game still has our seat. */
+  refresh() {
+    if (this.online) this.raw({ t: "profile" });
+  }
+
+  askRecovery() {
+    this.send({ t: "recovery" });
+  }
+
+  /** Swap this phone's progress for the one behind a recovery code. */
+  restore(code: string) {
+    this.send({ t: "restore", code });
   }
 
   connect(): void {
@@ -81,7 +108,7 @@ class Account {
     const wait = dailyWait(this.profile, Date.now());
     if (!wait) return [ready, true];
     const hours = Math.ceil(wait / 3_600_000);
-    return [hours > 1 ? `Daily in ${hours}h` : `Daily in ${Math.ceil(wait / 60_000)}m`, false];
+    return [hours > 1 ? t("{0}h left", hours) : t("{0}m left", Math.ceil(wait / 60_000)), false];
   }
 
   daily() {
@@ -133,7 +160,28 @@ class Account {
       this.profile = normalizeProfile(m.profile);
       this.save();
       this.emit();
-      if (claimed) for (const fn of this.noticeListeners) fn(`Daily bonus: +${REWARDS.daily} coins`);
+      if (claimed) for (const fn of this.noticeListeners) fn(t("Daily bonus: +{0} coins", REWARDS.daily));
+    } else if (m.t === "seat") {
+      // The server may not have heard yet that we left.
+      this.seat = m.code === this.leftGame ? null : m.code;
+      for (const fn of this.seatListeners) fn();
+    } else if (m.t === "recovery") {
+      this.recovery = m.code;
+      this.emit();
+    } else if (m.t === "restored") {
+      localStorage.setItem("okey.token", m.token);
+      this.recovery = null;
+      this.seat = null;
+      // Say hello again as the restored player; the server then sends their profile.
+      if (this.ws) {
+        this.ws.onclose = null;
+        this.ws.onmessage = null;
+        this.ws.close();
+        this.ws = null;
+      }
+      this.online = false;
+      this.connect();
+      for (const fn of this.noticeListeners) fn(t("Welcome back! Progress restored"));
     } else if (m.t === "iapDone") {
       localStorage.setItem("okey.pendingIap", JSON.stringify(this.pending().filter((p) => p.token !== m.token)));
       if (!m.ok) this.fail("purchase could not be verified");

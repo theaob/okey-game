@@ -3,7 +3,10 @@ import { BootScene } from "./game/BootScene";
 import { GameScene } from "./game/GameScene";
 import { LobbyScene } from "./game/LobbyScene";
 import { MenuScene } from "./game/MenuScene";
+import { SettingsScene } from "./game/SettingsScene";
 import { ShopScene } from "./game/ShopScene";
+import { installBack } from "./game/back";
+import { lang } from "./game/i18n";
 import { installJuice } from "./game/juice";
 import { loadFonts } from "./game/fonts";
 import { GAME_H, GAME_W, ZOOM, fitWorld, initTextRes } from "./game/textures";
@@ -30,10 +33,12 @@ async function boot() {
     pixelArt: true,
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     input: { activePointers: 2 },
-    scene: [BootScene, MenuScene, LobbyScene, ShopScene, GameScene],
+    scene: [BootScene, MenuScene, LobbyScene, ShopScene, SettingsScene, GameScene],
   });
 
   installJuice(game);
+  installBack();
+  document.documentElement.lang = lang();
 
   // Handle for automated UI tests.
   (window as unknown as { __okey: Phaser.Game }).__okey = game;

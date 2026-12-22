@@ -51,6 +51,8 @@ with the same `src/core` engine, and only sends each player their own rack.
 - Each turn has a 30 second limit; on timeout the AI plays that turn.
 - If someone drops, the AI covers their turns and they can rejoin the same
   seat (a device token in local storage identifies them).
+- After the app is closed, the menu offers to rejoin a game that still has your seat.
+- A player who lets a turn time out gets 10 seconds per turn until they play again.
 - If everyone drops, the game pauses and waits 3 minutes for someone to return.
 
 ### Deploying the server
@@ -100,6 +102,18 @@ Everything is cosmetic and never affects who wins.
 
 Profiles live on the server, keyed by a device token, and are saved to
 `$DATA_DIR/profiles.json` (`/data` in the Docker image, so mount a volume).
+
+### Recovery codes
+
+A profile belongs to a token stored on the phone. Settings can show a 12 character
+recovery code for it, and typing that code after a reinstall brings the profile back.
+Codes are kept in `profiles.json` and work like passwords.
+
+### Languages
+
+The game is in English and Turkish. It follows the phone's language, and Settings can
+switch it. Wrap new text in `t("…")` and add the Turkish to `src/game/i18n.ts`; a test
+fails if one is missing.
 
 ### Reporting nicknames
 

@@ -15,6 +15,8 @@ import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAP
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { TileJuice, burst, popIn, popText, ring, shake, squash } from "./juice";
 import { sfx } from "./sfx";
+import { onBack } from "./back";
+import { t as tr, tMsg } from "./i18n";
 import { allowLandscape } from "./screen";
 import { HIDDEN_LABEL, isHidden, setHidden } from "./hiddenNames";
 import { type Resume, pauseGame } from "./session";
@@ -106,7 +108,7 @@ let DY = 0;
 /** Top-anchored positions sit below the notch. */
 let TOP = 0;
 /** Names are cut so they fit badges at the readable text size. Hidden names never show. */
-const short = (n: string) => (isHidden(n) ? HIDDEN_LABEL : n.slice(0, 8));
+const short = (n: string) => (isHidden(n) ? tr(HIDDEN_LABEL) : n.slice(0, 8));
 
 type TileSprite = Phaser.GameObjects.Image & { tileId: number };
 
@@ -130,7 +132,7 @@ export class GameScene extends Phaser.Scene {
   private dynamic: Phaser.GameObjects.GameObject[] = [];
   private overlay: Phaser.GameObjects.GameObject[] = [];
   private openBtn!: ReturnType<typeof makeButton>;
-  /** Classic: "Go pairs", then "Discards" once you've declared. */
+  /** Classic: tr("Go pairs"), then tr("Discards") once you've declared. */
   private pairsBtn: ReturnType<typeof makeButton> | null = null;
   /** The discard history panel (or the declare-pairs confirmation) while open. */
   private sheet: Phaser.GameObjects.GameObject[] = [];
@@ -141,6 +143,8 @@ export class GameScene extends Phaser.Scene {
   private lastRound = 0;
   private errorUntil = -1;
   private indicatorImg!: Phaser.GameObjects.Image;
+  /** The okey tile shown beside the indicator. */
+  private okeyHint: Phaser.GameObjects.Image[] = [];
   private juice!: TileJuice;
   /** True while the opening deal plays; input waits and updates queue up. */
   private dealing = false;
@@ -267,20 +271,15 @@ export class GameScene extends Phaser.Scene {
     this.add.image(0, 0, tableKey(this, account.profile.equipped.table)).setOrigin(0);
     this.juice = new TileJuice(this);
     this.add.image(RACK_X, RACK_Y, rackKey(this, account.profile.equipped.rack)).setOrigin(0);
-    makeButton(this, UI.menu[0]!, UI.menu[1]!, 58, "Menu", () => {
-      // Keep the game so the menu can offer to carry on with it, unless it's finished.
-      if (this.v?.gameOver) this.ctl.leave();
-      else pauseGame(this.ctl, this.snapshot());
-      this.scene.start("menu");
-    }, true, 2, "action");
+    makeButton(this, UI.menu[0]!, UI.menu[1]!, 58, tr("Menu"), () => this.toMenu(), true, 2, "action");
     const [sx, sy, sw] = UI.sort as [number, number, number];
     const [px, py, pw] = UI.pairs as [number, number, number];
     const [ox, oy, ow] = UI.open as [number, number, number];
-    makeButton(this, sx, sy, sw, "Sort", () => this.autoSort("melds"), true, 2, "action");
-    makeButton(this, px, py, pw, "Pairs", () => this.autoSort("pairs"), true, 2, "action");
+    makeButton(this, sx, sy, sw, tr("Sort"), () => this.autoSort("melds"), true, 2, "action");
+    makeButton(this, px, py, pw, tr("Pairs"), () => this.autoSort("pairs"), true, 2, "action");
     this.openBtn = makeButton(this, ox, oy, ow, "Open 0", () => this.onOpenOrLay(), false, 2, "action");
     const [gx, gy, gw] = UI.goPairs as [number, number, number];
-    this.pairsBtn = makeButton(this, gx, gy, gw, "Go pairs", () => this.onPairsButton(), false, 2, "action").setVisible(false);
+    this.pairsBtn = makeButton(this, gx, gy, gw, tr("Go pairs"), () => this.onPairsButton(), false, 2, "action").setVisible(false);
     this.status = this.add.image(UI.status[0]!, UI.status[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES);
     this.timerLabel = this.add.image(UI.timer[0]!, UI.timer[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
 
@@ -356,9 +355,9 @@ export class GameScene extends Phaser.Scene {
     });
 
     this.ctl.onUpdate = (v) => this.update_(v);
-    this.ctl.onError = (msg) => this.say(msg, PAL.danger, true);
+    this.ctl.onError = (msg) => this.say(tMsg(msg), PAL.danger, true);
     this.ctl.onGone = () => {
-      this.say("This game has closed", PAL.danger, true);
+      this.say(tr("This game has closed"), PAL.danger, true);
       this.time.delayedCall(1800, () => this.scene.start("menu"));
     };
     if (this.ctl.view) this.update_(this.ctl.view);
@@ -377,12 +376,27 @@ export class GameScene extends Phaser.Scene {
       this.ctl.onGift = (from, to, gift) => this.playGift(from, to, gift);
       this.ctl.onReported = (seat) => {
         this.reportedNames.add(this.v.names[seat]!);
-        this.say("Reported. Thanks for telling us", PAL.gold, true);
+        this.say(tr("Reported. Thanks for telling us"), PAL.gold, true);
       };
     }
 
+    onBack(this, () => this.goBack());
     // Turn countdown for online games.
     this.time.addEvent({ delay: 250, loop: true, callback: () => this.tickTimer() });
+  }
+
+  private toMenu() {
+    // Keep the game so the menu can offer to carry on with it, unless it's finished.
+    if (this.v?.gameOver) this.ctl.leave();
+    else pauseGame(this.ctl, this.snapshot());
+    this.scene.start("menu");
+  }
+
+  /** Android's Back: close whatever is open on top of the table, or else go to the menu. */
+  private goBack() {
+    if (this.picker.length) this.closeGiftPicker();
+    else if (this.sheet.length) this.closeSheet();
+    else this.toMenu();
   }
 
   private snapshot(): Resume {
@@ -606,8 +620,8 @@ export class GameScene extends Phaser.Scene {
     const target = this.classic && !over ? this.rackUnder(cx, cy) : undefined;
     if (target !== undefined) {
       this.dragTrail = [];
-      if (!this.myTurn("discard")) this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
-      else if (!this.finishesWith(id)) this.say("Your hand isn't complete yet", PAL.danger, true);
+      if (!this.myTurn("discard")) this.say(this.myTurn("draw") ? tr("Draw a tile first") : tr("Wait for your turn"), PAL.danger, true);
+      else if (!this.finishesWith(id)) this.say(tr("Your hand isn't complete yet"), PAL.danger, true);
       else return this.ctl.act({ type: "finish", id, flip: target });
       return this.layoutRack();
     }
@@ -617,20 +631,20 @@ export class GameScene extends Phaser.Scene {
         if (t) this.thrown = { x: cx, y: cy, key: tileKey(t.color, t.value, t.falseJoker), at: this.time.now };
         return this.ctl.act({ type: "discard", id });
       }
-      this.say(this.myTurn("draw") ? "Draw a tile first" : "Wait for your turn", PAL.danger, true);
+      this.say(this.myTurn("draw") ? tr("Draw a tile first") : tr("Wait for your turn"), PAL.danger, true);
       return this.layoutRack();
     }
 
     // Classic: drop a tile on the pile to go out with it.
     if (this.classic && Math.abs(cx - PILE_X) < 20 && Math.abs(cy - MID_Y) < 26) {
       if (this.myTurn("discard")) return this.ctl.act({ type: "finish", id });
-      this.say("Wait for your turn", PAL.danger, true);
+      this.say(tr("Wait for your turn"), PAL.danger, true);
       return this.layoutRack();
     }
 
     const mi = this.meldBounds.findIndex((b) => cx >= b.x - 4 && cx <= b.x + b.w + 4 && cy >= b.y - 4 && cy <= b.y + b.h + 4);
     if (mi >= 0) {
-      if (!this.myTurn("discard")) this.say("Wait for your turn", PAL.danger, true);
+      if (!this.myTurn("discard")) this.say(tr("Wait for your turn"), PAL.danger, true);
       else if (!v.opened[v.seat]) this.say("Open first", PAL.danger, true);
       else {
         const b = this.meldBounds[mi]!;
@@ -806,7 +820,7 @@ export class GameScene extends Phaser.Scene {
     const can = this.myTurn("discard");
     if (this.classic) {
       const ready = can && !!finishingDiscard([...this.tiles.values()], v.okey, !!v.declaredPairs?.[v.seat]);
-      this.openBtn.setLabel(ready ? "Finish!" : "Finish", ready);
+      this.openBtn.setLabel(ready ? tr("Finish!") : tr("Finish"), ready);
       return;
     }
     const { melds, pairs } = this.rackGroups();
@@ -829,8 +843,8 @@ export class GameScene extends Phaser.Scene {
     const v = this.v;
     const add = <T extends Phaser.GameObjects.GameObject>(o: T) => (this.dynamic.push(o), o);
 
-    add(makeLabel(this, UI.round[0]!, UI.round[1]!, `Round ${v.roundNo}`, PAL.ivory).setOrigin(0, 0.5));
-    add(makeLabel(this, UI.score[0]!, UI.score[1]!, `${this.classic ? "Points" : "Score"} ${v.totals[v.seat]}`, PAL.gold).setOrigin(1, 0.5));
+    add(makeLabel(this, UI.round[0]!, UI.round[1]!, tr("Round {0}", v.roundNo), PAL.ivory).setOrigin(0, 0.5));
+    add(makeLabel(this, UI.score[0]!, UI.score[1]!, tr("Points {0}", v.totals[v.seat]!), PAL.gold).setOrigin(1, 0.5));
 
     this.stackImgs = [];
     for (let i = 0; i < STACKS; i++) {
@@ -864,11 +878,11 @@ export class GameScene extends Phaser.Scene {
       }
       // Classic racks always hold 14 or 15, so the badge shows no tile count there.
       const pairs = this.classic && !!v.declaredPairs?.[p];
-      const sub = !v.connected[p] ? "Away" : pairs ? "Going pairs" : this.classic ? null : `${handSize(v, p)} tiles`;
+      const sub = !v.connected[p] ? tr("Away") : pairs ? tr("Going pairs") : this.classic ? null : `${handSize(v, p)} tiles`;
       const lines: [string, string][] = [[short(v.names[p]!), turn ? PAL.gold : PAL.white]];
       if (sub) lines.push([sub, !v.connected[p] ? PAL.danger : pairs ? PAL.gold : PAL.hint]);
-      if (this.classic) lines.push([`Pts ${v.totals[p]}`, v.shownIndicator[p] ? PAL.gold : PAL.hint]);
-      else lines.push([v.opened[p] ? "Open" : `Pts ${v.totals[p]}`, v.opened[p] ? PAL.gold : PAL.hint]);
+      if (this.classic) lines.push([tr("Pts {0}", v.totals[p]!), v.shownIndicator[p] ? PAL.gold : PAL.hint]);
+      else lines.push([v.opened[p] ? "Open" : tr("Pts {0}", v.totals[p]!), v.opened[p] ? PAL.gold : PAL.hint]);
       lines.forEach(([text, color], i) => add(makeLabel(this, bx, by + (i - (lines.length - 1) / 2) * 12, text, color)));
     }
 
@@ -888,11 +902,11 @@ export class GameScene extends Phaser.Scene {
         if (beside) lbl.setOrigin(x < CX ? 0 : 1, 0.5);
       }
     }
-    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], "Drop", this.myTurn("discard") ? PAL.gold : PAL.hint, 1).setOrigin(0, 0.5));
+    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], tr("Drop"), this.myTurn("discard") ? PAL.gold : PAL.hint, 1).setOrigin(0, 0.5));
     // Your turn to draw: both choices glow so it's clear you can take the discard.
     const canTake = this.myTurn("draw") && !!this.takeable();
     this.takeZone.input!.enabled = !!this.takeable() && this.myTurn();
-    add(makeLabel(this, SEAT[3].discard[0] - 24, SEAT[3].discard[1], "Take", canTake ? PAL.gold : PAL.hint, 1).setOrigin(1, 0.5));
+    add(makeLabel(this, SEAT[3].discard[0] - 24, SEAT[3].discard[1], tr("Take"), canTake ? PAL.gold : PAL.hint, 1).setOrigin(1, 0.5));
     if (this.myTurn("draw")) {
       const spots: [number, number][] = [[PILE_X, MID_Y]];
       if (canTake) spots.push(SEAT[3].discard as unknown as [number, number]);
@@ -909,9 +923,16 @@ export class GameScene extends Phaser.Scene {
       const glow = add(this.add.rectangle(INDICATOR_X, MID_Y, TILE_W * BIG + 6, TILE_H * BIG + 6).setStrokeStyle(2, 0xf4c542));
       this.tweens.add({ targets: glow, alpha: 0.2, duration: 450, yoyo: true, repeat: -1 });
       glow.once("destroy", () => this.tweens.killTweensOf(glow));
-      add(makeLabel(this, INDICATOR_X, MID_Y + 24, "Tap: show", PAL.gold, 1));
-    } else add(makeLabel(this, INDICATOR_X, MID_Y + 24, "Okey +1", PAL.gold, 1));
-    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 24, "Finish", PAL.hint, 1));
+      add(makeLabel(this, INDICATOR_X, MID_Y + 24, tr("Tap: show"), PAL.gold, 1));
+    }
+    // The okey itself, right of the indicator, so nobody has to work it out.
+    const okeyX = INDICATOR_X + 34;
+    this.okeyHint = [];
+    const hint = (o: Phaser.GameObjects.Image) => this.okeyHint.push(add(o));
+    hint(this.add.image(okeyX, MID_Y, tileKey(v.okey.color, v.okey.value, false)).setScale(tileScale()));
+    hint(this.add.image(okeyX + 6, MID_Y - 9, "okey-mark"));
+    hint(makeLabel(this, okeyX, MID_Y + 16, tr("Okey"), PAL.gold, 1));
+    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 24, tr("Finish"), PAL.hint, 1));
 
     this.meldBounds = [];
     let area = 0;
@@ -939,13 +960,13 @@ export class GameScene extends Phaser.Scene {
 
     if (this.time.now >= this.errorUntil) {
       let msg: string;
-      if (this.dealing) msg = "Dealing…";
-      else if (v.phase === "roundOver") msg = "Round over";
-      else if (v.current !== v.seat) msg = `${short(v.names[v.current]!)} is playing`;
-      else if (v.phase === "draw") msg = this.takeable() ? "Draw: drag a tile to your rack" : "Draw: drag or tap the pile";
+      if (this.dealing) msg = tr("Dealing…");
+      else if (v.phase === "roundOver") msg = tr("Round over");
+      else if (v.current !== v.seat) msg = tr("{0} is playing", short(v.names[v.current]!));
+      else if (v.phase === "draw") msg = this.takeable() ? tr("Draw: drag a tile to your rack") : tr("Draw: drag or tap the pile");
       else if (v.mustPlayId !== null) msg = "Play the taken tile or tap it";
-      else if (this.classic && v.canShowIndicator) msg = "Tap the indicator to show it";
-      else msg = "Drag a tile to drop it";
+      else if (this.classic && v.canShowIndicator) msg = tr("Tap the indicator to show it");
+      else msg = tr("Drag a tile to drop it");
       this.say(msg, v.current === v.seat ? PAL.gold : PAL.ivory);
     }
     this.layoutRack();
@@ -993,7 +1014,7 @@ export class GameScene extends Phaser.Scene {
     if (!d || this.v.phase === "roundOver") return this.timerLabel.setVisible(false);
     const secs = Math.max(0, Math.ceil((d - Date.now()) / 1000));
     const mine = this.v.current === this.v.seat;
-    this.timerLabel.setTexture(labelTexture(this, `${secs}s`, mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
+    this.timerLabel.setTexture(labelTexture(this, tr("{0}s", secs), mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
   }
 
   // ---------- game feel ----------
@@ -1108,7 +1129,7 @@ export class GameScene extends Phaser.Scene {
     for (let p = 0; p < PLAYERS; p++) {
       if (!v.shownIndicator[p] || prev.shownIndicator[p]) continue;
       squash(this, this.indicatorImg, 0.35);
-      popText(this, INDICATOR_X, MID_Y - 26, "Shown!", PAL.gold, 2, 500);
+      popText(this, INDICATOR_X, MID_Y - 26, tr("Shown!"), PAL.gold, 2, 500);
       sfx.score(false);
     }
 
@@ -1117,7 +1138,7 @@ export class GameScene extends Phaser.Scene {
       if (!v.declaredPairs?.[p] || prev.declaredPairs?.[p]) continue;
       const [x, y] = this.seatPoint(p);
       const mine = p === v.seat;
-      popText(this, mine ? CX : Phaser.Math.Clamp(x, 60, GAME_W - 60), mine ? MID_Y - 120 : y - 30, mine ? "Going pairs!" : "Pairs!", PAL.gold, mine ? 3 : 2, 700);
+      popText(this, mine ? CX : Phaser.Math.Clamp(x, 60, GAME_W - 60), mine ? MID_Y - 120 : y - 30, mine ? tr("Going pairs!") : tr("Pairs!"), PAL.gold, mine ? 3 : 2, 700);
       sfx.score(false);
       if (mine) shake(this, 0.8);
     }
@@ -1192,7 +1213,7 @@ export class GameScene extends Phaser.Scene {
       // Your own rack got flipped.
       sfx.slap(true);
       shake(this, 4);
-      popText(this, CX, RACK_Y - 18, `${who} flipped your rack!`, PAL.gold, 2, 900);
+      popText(this, CX, RACK_Y - 18, tr("{0} flipped your rack!", who), PAL.gold, 2, 900);
       this.time.delayedCall(1100, done);
       return;
     }
@@ -1214,7 +1235,7 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: img, [axis]: 0.5, x: x0 + mx * 3, y: y0 + my * 3, duration: 220, ease: "Back.out" });
         sfx.slap(true);
         shake(this, 2.5);
-        popText(this, x0 + mx * 40, y0 + my * 30, "Flip!", PAL.gold, 2, 500);
+        popText(this, x0 + mx * 40, y0 + my * 30, tr("Flip!"), PAL.gold, 2, 500);
         this.spillTiles(x0, y0, mx, my);
       },
     });
@@ -1253,7 +1274,7 @@ export class GameScene extends Phaser.Scene {
   private playDeal() {
     const v = this.v;
     this.dealing = true;
-    this.say("Dealing…", PAL.gold);
+    this.say(tr("Dealing…"), PAL.gold);
     const FLY = 190;
     const FLIP = 220;
     // My tiles in rack order, each already sitting in its final slot.
@@ -1269,6 +1290,8 @@ export class GameScene extends Phaser.Scene {
     for (const m of marks) m?.setVisible(false);
     const indicatorFace = this.indicatorImg.texture.key;
     this.indicatorImg.setTexture("tile-back");
+    // It would give the indicator away; the redraw after the deal brings it back.
+    for (const o of this.okeyHint) o.setVisible(false);
 
     // Stacks of up to three, round the table, until every rack is full.
     const left = Array.from({ length: PLAYERS }, (_, p) => handSize(v, p));
@@ -1359,15 +1382,15 @@ export class GameScene extends Phaser.Scene {
     return !!v && this.classic && !v.declaredPairs?.[v.seat] && this.myTurn() && !this.dealing;
   }
 
-  /** Before declaring: "Go pairs", lit on your turn. After: "Discards", always on. */
+  /** Before declaring: tr("Go pairs"), lit on your turn. After: tr("Discards"), always on. */
   private updatePairsButton() {
     const b = this.pairsBtn;
     const v = this.v;
     if (!b || !v) return;
     b.setVisible(this.classic && v.phase !== "roundOver");
     if (!this.classic) return;
-    if (v.declaredPairs?.[v.seat]) b.setLabel("Discards", true);
-    else b.setLabel("Go pairs", this.canDeclare());
+    if (v.declaredPairs?.[v.seat]) b.setLabel(tr("Discards"), true);
+    else b.setLabel(tr("Go pairs"), this.canDeclare());
   }
 
   private onPairsButton() {
@@ -1392,12 +1415,12 @@ export class GameScene extends Phaser.Scene {
     const cy = LANDSCAPE ? Math.round(GAME_H / 2) : MID_Y - 90;
     g.push(this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.45).setDepth(D).setInteractive().on("pointerup", () => this.closeSheet()));
     g.push(this.add.image(cx, cy, panelTexture(this, 264, 150)).setDepth(D + 1).setInteractive());
-    g.push(makeLabel(this, cx, cy - 52, "Go for seven pairs?", PAL.gold, 3).setDepth(D + 2));
-    const lines = ["Everyone at the table will see it.", "You can only finish with pairs,", "but you can look through every", "discard pile until the round ends."];
+    g.push(makeLabel(this, cx, cy - 52, tr("Go for seven pairs?"), PAL.gold, 3).setDepth(D + 2));
+    const lines = [tr("Everyone at the table will see it."), tr("You can only finish with pairs,"), tr("but you can look through every"), tr("discard pile until the round ends.")];
     lines.forEach((l, i) => g.push(makeLabel(this, cx, cy - 26 + i * 14, l, i === 0 ? PAL.ivory : PAL.white).setDepth(D + 2)));
-    g.push(makeButton(this, cx - 62, cy + 50, 112, "Not now", () => this.closeSheet(), true, 2, "black").setDepth(D + 2));
+    g.push(makeButton(this, cx - 62, cy + 50, 112, tr("Not now"), () => this.closeSheet(), true, 2, "black").setDepth(D + 2));
     g.push(
-      makeButton(this, cx + 62, cy + 50, 112, "Go pairs", () => {
+      makeButton(this, cx + 62, cy + 50, 112, tr("Go pairs"), () => {
         this.closeSheet();
         this.ctl.act({ type: "declarePairs" });
       }, true, 2, "red").setDepth(D + 2),
@@ -1434,16 +1457,16 @@ export class GameScene extends Phaser.Scene {
     const cy = Math.round(GAME_H / 2 - (LANDSCAPE ? 0 : 20));
     g.push(this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.45).setDepth(D).setInteractive().on("pointerup", () => this.closeSheet()));
     g.push(this.add.image(cx, cy, panelTexture(this, Math.round(W), Math.round(H))).setDepth(D + 1).setInteractive());
-    g.push(makeLabel(this, cx, cy - H / 2 + 20, "Discards", PAL.gold, 3).setDepth(D + 2));
+    g.push(makeLabel(this, cx, cy - H / 2 + 20, tr("Discards"), PAL.gold, 3).setDepth(D + 2));
     let y = cy - H / 2 + 40;
     lines.forEach((line, li) => {
       line.forEach((p, ci) => {
         const left = cx - W / 2 + 12 + ci * (colW + 12);
-        const who = p === v.seat ? "You" : short(v.names[p]!);
-        const note = p === this.leftOf(v.seat) ? " (you take from)" : "";
-        g.push(makeLabel(this, left, y + 6, `${who}${note}`, p === v.seat ? PAL.gold : PAL.white).setOrigin(0, 0.5).setDepth(D + 2));
+        const who = p === v.seat ? tr("You") : short(v.names[p]!);
+        const title = p === this.leftOf(v.seat) ? tr("{0} (you take from)", who) : who;
+        g.push(makeLabel(this, left, y + 6, title, p === v.seat ? PAL.gold : PAL.white).setOrigin(0, 0.5).setDepth(D + 2));
         const pile = v.discards[p]!;
-        if (!pile.length) g.push(makeLabel(this, left, y + 16 + th / 2, "Nothing yet", PAL.hint, 1).setOrigin(0, 0.5).setDepth(D + 2));
+        if (!pile.length) g.push(makeLabel(this, left, y + 16 + th / 2, tr("Nothing yet"), PAL.hint, 1).setOrigin(0, 0.5).setDepth(D + 2));
         pile.forEach((t, i) => {
           const x = left + (i % perRow) * tw;
           const ty = y + 16 + Math.floor(i / perRow) * (th + 2);
@@ -1452,7 +1475,7 @@ export class GameScene extends Phaser.Scene {
       });
       y += lineH[li]!;
     });
-    g.push(makeButton(this, cx, cy + H / 2 - 22, 112, "Close", () => this.closeSheet(), true, 2, "black").setDepth(D + 2));
+    g.push(makeButton(this, cx, cy + H / 2 - 22, 112, tr("Close"), () => this.closeSheet(), true, 2, "black").setDepth(D + 2));
   }
 
   private picker: Phaser.GameObjects.GameObject[] = [];
@@ -1473,13 +1496,13 @@ export class GameScene extends Phaser.Scene {
     g.push(this.add.rectangle(cx, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.35).setDepth(D).setInteractive().on("pointerup", () => this.closeGiftPicker()));
     // Taller than the gifts need: the bottom row holds Report and Hide for the player's nickname.
     g.push(this.add.image(cx, cy + 20, panelTexture(this, 264, 176)).setDepth(D + 1).setInteractive());
-    g.push(makeLabel(this, cx, cy - 50, `Gift to ${short(this.v.names[to]!)}`, PAL.gold).setDepth(D + 2));
+    g.push(makeLabel(this, cx, cy - 50, tr("Gift to {0}", short(this.v.names[to]!)), PAL.gold).setDepth(D + 2));
     GIFTS.forEach((gift, i) => {
       const x = cx - 96 + i * 64;
       const afford = account.profile.coins >= gift.price;
       const icon = this.add.image(x, cy - 16, `gift:${gift.id}`).setScale(3).setDepth(D + 2).setAlpha(afford ? 1 : 0.4);
       g.push(icon);
-      g.push(makeLabel(this, x, cy + 12, gift.name, PAL.white).setDepth(D + 2));
+      g.push(makeLabel(this, x, cy + 12, tr(gift.name), PAL.white).setDepth(D + 2));
       g.push(this.add.image(x - 12, cy + 28, "coin").setScale(2).setDepth(D + 2));
       g.push(makeLabel(this, x + 6, cy + 28, `${gift.price}`, afford ? PAL.gold : PAL.btnOffText).setDepth(D + 2));
       icon.setInteractive({
@@ -1487,23 +1510,23 @@ export class GameScene extends Phaser.Scene {
         hitAreaCallback: Phaser.Geom.Rectangle.Contains,
         useHandCursor: true,
       }).on("pointerup", () => {
-        if (!afford) return this.say("Not enough coins", PAL.danger, true);
+        if (!afford) return this.say(tr("Not enough coins"), PAL.danger, true);
         (this.ctl as OnlineController).gift(to, gift.id);
         this.closeGiftPicker();
       });
     });
-    g.push(makeLabel(this, cx, cy + 52, `You have ${account.profile.coins}`, PAL.hint).setDepth(D + 2));
+    g.push(makeLabel(this, cx, cy + 52, tr("You have {0}", account.profile.coins), PAL.hint).setDepth(D + 2));
     const name = this.v.names[to]!;
     const bot = this.v.bots[to];
     const reported = this.reportedNames.has(name);
     g.push(
-      makeButton(this, cx - 62, cy + 84, 116, reported ? "Reported" : "Report name", () => {
+      makeButton(this, cx - 62, cy + 84, 116, reported ? tr("Reported") : tr("Report name"), () => {
         (this.ctl as OnlineController).report(to);
         this.closeGiftPicker();
       }, !bot && !reported).setDepth(D + 2),
     );
     g.push(
-      makeButton(this, cx + 62, cy + 84, 116, isHidden(name) ? "Show name" : "Hide name", () => {
+      makeButton(this, cx + 62, cy + 84, 116, isHidden(name) ? tr("Show name") : tr("Hide name"), () => {
         setHidden(name, !isHidden(name));
         this.closeGiftPicker();
         this.render();
@@ -1535,7 +1558,7 @@ export class GameScene extends Phaser.Scene {
       },
       onComplete: () => {
         this.tweens.add({ targets: s, scale: 4, alpha: 0, duration: 500, delay: 900, onComplete: () => s.destroy() });
-        const lbl = makeLabel(this, Phaser.Math.Clamp(x2, 70, GAME_W - 70), y2 - 30, `${short(this.v.names[from]!)}: ${name}`, PAL.gold).setDepth(181);
+        const lbl = makeLabel(this, Phaser.Math.Clamp(x2, 70, GAME_W - 70), y2 - 30, `${short(this.v.names[from]!)}: ${tr(name)}`, PAL.gold).setDepth(181);
         this.tweens.add({ targets: lbl, y: y2 - 34, alpha: 0, duration: 1800, delay: 600, onComplete: () => lbl.destroy() });
       },
     });
@@ -1551,13 +1574,13 @@ export class GameScene extends Phaser.Scene {
     g.push(this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x1b1424, 0.55).setDepth(D).setInteractive());
     const tall = this.classic && !!v.finish;
     g.push(this.add.image(144, tall ? 253 : 236, panelTexture(this, 272, tall ? 254 : 220)).setDepth(D + 1));
-    const title = v.winner < 0 ? "Pile empty" : v.winner === v.seat ? "You win!" : `${short(v.names[v.winner]!)} wins`;
+    const title = v.winner < 0 ? tr("Pile empty") : v.winner === v.seat ? tr("You win!") : tr("{0} wins", short(v.names[v.winner]!));
     g.push(makeLabel(this, 144, 150, title, PAL.gold, 3).setDepth(D + 2));
     // Classic: show how the winner went out, with their hand.
     const f = this.classic ? v.finish : null;
     const dy = f ? 34 : 0;
     if (f) {
-      const how = f.pairs && f.okey ? "Pairs + okey ×4" : f.pairs ? "Seven pairs ×2" : f.okey ? "Okey finish ×2" : "Hand complete";
+      const how = f.pairs && f.okey ? tr("Pairs + okey ×4") : f.pairs ? tr("Seven pairs ×2") : f.okey ? tr("Okey finish ×2") : tr("Hand complete");
       g.push(makeLabel(this, 144, 172, how, PAL.ivory).setDepth(D + 2));
       const gap = 4;
       const w = f.groups.reduce((s, gr) => s + gr.length * MINI_W, 0) + gap * (f.groups.length - 1);
@@ -1574,9 +1597,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
     const cols = [28, 168, 250];
-    g.push(makeLabel(this, cols[0]!, 180 + dy, "Player", PAL.hint).setOrigin(0, 0.5).setDepth(D + 2));
-    g.push(makeLabel(this, cols[1]!, 180 + dy, "Round", PAL.hint).setDepth(D + 2));
-    g.push(makeLabel(this, cols[2]!, 180 + dy, "Total", PAL.hint).setDepth(D + 2));
+    g.push(makeLabel(this, cols[0]!, 180 + dy, tr("Player"), PAL.hint).setOrigin(0, 0.5).setDepth(D + 2));
+    g.push(makeLabel(this, cols[1]!, 180 + dy, tr("Round"), PAL.hint).setDepth(D + 2));
+    g.push(makeLabel(this, cols[2]!, 180 + dy, tr("Total"), PAL.hint).setDepth(D + 2));
     for (let p = 0; p < PLAYERS; p++) {
       const y = 202 + dy + p * 20;
       const col = p === v.seat ? PAL.gold : PAL.white;
@@ -1585,15 +1608,15 @@ export class GameScene extends Phaser.Scene {
       g.push(makeLabel(this, cols[2]!, y, `${v.totals[p]}`, col).setDepth(D + 2));
     }
     let note = this.ctl.online ? "Next round soon" : "Lowest total leads";
-    let next = "Next round";
+    let next = tr("Next round");
     if (this.classic) {
       const best = Math.max(...v.totals);
       const leaders = v.totals.flatMap((t, p) => (t === best ? [p] : []));
-      const who = leaders.map((p) => (p === v.seat ? "you" : short(v.names[p]!)));
+      const who = leaders.map((p) => (p === v.seat ? tr("You") : short(v.names[p]!)));
       const result =
-        leaders.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)} tie` : leaders[0] === v.seat ? "you win" : `${who[0]} wins`;
-      note = v.gameOver ? `Game over: ${result}` : "Game ends at 0 points";
-      if (v.gameOver) next = "New game";
+        leaders.length > 1 ? tr("Game over: tie, {0}", who.join(", ")) : leaders[0] === v.seat ? tr("Game over: you win") : tr("Game over: {0} wins", who[0]!);
+      note = v.gameOver ? result : tr("Game ends at 0 points");
+      if (v.gameOver) next = tr("New game");
     }
     g.push(makeLabel(this, 144, 290 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
     // Laid out for portrait; in landscape the panel moves to the middle of the screen.
