@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEAL_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, type ServerMsg } from "../src/net/protocol";
+import { DEAL_MS, EMPTY_ROOM_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
 /** Manual clock so tests can fast-forward bot turns and timeouts. */
@@ -301,5 +301,99 @@ describe("profiles, shop and gifts", () => {
       timers.advance(QUICK_WAIT_MS * 2);
       expect(a.last("state")).toBeUndefined();
     });
+  });
+});
+
+describe("dropped connections", () => {
+  const table = () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    const code = a.last("room")!.code;
+    return { timers, lobby, a, code };
+  };
+
+  it("keeps the seat when the old socket closes after the reconnect", () => {
+    const { a, lobby, code } = table();
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code });
+    a.send({ t: "start" });
+    const b2 = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b2.send({ t: "join", code });
+    b.s.leave();
+    expect(a.last("state")!.view.connected[1]).toBe(true);
+  });
+
+  it("holds a running game when everyone drops, then closes it", () => {
+    const { timers, a, lobby, code } = table();
+    a.send({ t: "start" });
+    timers.advance(DEAL_MS);
+    a.s.leave();
+    const before = a.last("state")!.view;
+    timers.advance(EMPTY_ROOM_MS - 1000);
+    expect(lobby.rooms.size).toBe(1);
+    const again = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    again.send({ t: "join", code });
+    // Nothing was played while nobody was there.
+    expect(again.last("state")!.view.myRack).toEqual(before.myRack);
+    expect(again.last("state")!.view.pileCount).toBe(before.pileCount);
+    timers.advance(EMPTY_ROOM_MS * 2);
+    expect(lobby.rooms.size).toBe(1);
+    expect(again.last("state")!.view.pileCount).not.toBe(before.pileCount);
+    again.s.leave();
+    timers.advance(EMPTY_ROOM_MS);
+    expect(lobby.rooms.size).toBe(0);
+  });
+
+  it("closes at once when the last player leaves on purpose", () => {
+    const { a, lobby } = table();
+    a.send({ t: "start" });
+    a.send({ t: "leave" });
+    expect(lobby.rooms.size).toBe(0);
+  });
+
+  it("doesn't restart someone's turn clock when another player drops", () => {
+    const { timers, a, lobby, code } = table();
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code });
+    a.send({ t: "start" });
+    // Play on until it's A's turn.
+    for (let i = 0; i < 400 && !(a.last("state")!.view.current === 0 && a.last("state")!.view.turnDeadline); i++) timers.advance(500);
+    const deadline = a.last("state")!.view.turnDeadline;
+    expect(deadline).not.toBeNull();
+    timers.advance(1000);
+    b.s.leave();
+    expect(a.last("state")!.view.connected[1]).toBe(false);
+    expect(a.last("state")!.view.turnDeadline).toBe(deadline);
+  });
+});
+
+describe("hostile or broken clients", () => {
+  it("answers malformed messages instead of throwing", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    for (const raw of ["null", "1", '"x"', "[]", "{", '{"t":"act"}', '{"t":"act","action":null}']) expect(() => a.s.receive(raw)).not.toThrow();
+    a.send({ t: "create" });
+    expect(a.last("room")).toBeDefined();
+  });
+
+  it("gives up the seat when a connection says hello as someone else", () => {
+    const lobby = new Lobby(new FakeTimers());
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    a.send({ t: "hello", token: "cccccccccccccccc", name: "C" });
+    expect(lobby.rooms.size).toBe(0);
+  });
+});
+
+describe("purchases that can't be checked yet", () => {
+  it("never tells the client to forget them", async () => {
+    // A server without Google credentials.
+    const a = client(new Lobby(new FakeTimers()), "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "iap", product: "coins_500", token: "real-token" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.last("iapDone")).toBeUndefined();
+    expect(a.last("error")!.msg).toMatch(/try again/);
   });
 });

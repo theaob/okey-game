@@ -1,6 +1,11 @@
 import { createSign } from "node:crypto";
 
-/** Checks that a Google Play purchase token is real and paid for. */
+/**
+ * Checks that a Google Play purchase token is real and paid for. False means it
+ * never will be, and the client forgets it; anything that may still work out
+ * (payment pending, Google unreachable, server not set up) throws instead, so the
+ * client keeps the purchase and tries again.
+ */
 export interface PurchaseVerifier {
   verify(productId: string, purchaseToken: string): Promise<boolean>;
 }
@@ -10,7 +15,11 @@ export const testVerifier: PurchaseVerifier = {
   verify: async (_productId, token) => token.startsWith("test-"),
 };
 
-export const noVerifier: PurchaseVerifier = { verify: async () => false };
+export const noVerifier: PurchaseVerifier = {
+  verify: async () => {
+    throw new Error("purchase checks are not set up (GOOGLE_SERVICE_ACCOUNT_JSON)");
+  },
+};
 
 interface ServiceAccount {
   client_email: string;
@@ -56,9 +65,12 @@ export class GooglePlayVerifier implements PurchaseVerifier {
       `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(this.packageName)}` +
       `/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`;
     const res = await fetch(url, { headers: { authorization: `Bearer ${await this.token()}` } });
-    if (!res.ok) return false;
+    // Only these say the token itself is bad; 401, 403, 429 and 5xx are about us or Google.
+    if ([400, 404, 410].includes(res.status)) return false;
+    if (!res.ok) throw new Error(`google play answered ${res.status}`);
     const p = (await res.json()) as { purchaseState?: number };
-    return p.purchaseState === 0; // 0 = purchased
+    if (p.purchaseState === 2) throw new Error("payment still pending");
+    return p.purchaseState === 0; // 0 = purchased, 1 = cancelled
   }
 }
 

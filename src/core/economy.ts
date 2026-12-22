@@ -157,10 +157,15 @@ export function spendOnGift(p: Profile, giftId: string): EconResult {
 }
 
 export function claimDaily(p: Profile, now: number): EconResult {
-  if (now - p.lastDaily < REWARDS.dailyCooldownMs) return fail("come back later");
+  if (dailyWait(p, now) > 0) return fail("come back later");
   p.lastDaily = now;
   p.coins += REWARDS.daily;
   return { ok: true };
+}
+
+/** Milliseconds until the daily bonus can be claimed again; 0 when it's ready. */
+export function dailyWait(p: Profile, now: number): number {
+  return Math.max(0, p.lastDaily + REWARDS.dailyCooldownMs - now);
 }
 
 export function awardRound(p: Profile, kind: "online" | "solo", won: boolean): void {

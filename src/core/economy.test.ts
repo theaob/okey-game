@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awardRound, normalizeProfile, rackSkinOf, buyItem, claimDaily, equipItem, levelFor, newProfile, owns, spendOnGift, xpForLevel } from "./economy";
+import { awardRound, normalizeProfile, rackSkinOf, buyItem, claimDaily, dailyWait, equipItem, levelFor, newProfile, owns, spendOnGift, xpForLevel } from "./economy";
 
 describe("economy", () => {
   it("starts with free items equipped and some coins", () => {
@@ -67,5 +67,18 @@ describe("economy", () => {
     expect(p.owned).toContain("rack.classic");
     expect(p.owned).toContain("tile.gold");
     expect(rackSkinOf({ ...p, equipped: { ...p.equipped, rack: "rack.bogus" } })).toBe("rack.classic");
+  });
+});
+
+describe("daily bonus wait", () => {
+  it("is ready at first, then counts down to the next claim", () => {
+    const p = newProfile();
+    const now = 1_800_000_000_000;
+    expect(dailyWait(p, now)).toBe(0);
+    claimDaily(p, now);
+    const wait = dailyWait(p, now);
+    expect(wait).toBeGreaterThan(0);
+    expect(claimDaily(p, now + wait - 1).ok).toBe(false);
+    expect(claimDaily(p, now + wait).ok).toBe(true);
   });
 });

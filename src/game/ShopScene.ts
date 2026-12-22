@@ -4,12 +4,13 @@ import { account } from "./account";
 import { PAL, hex } from "./palette";
 import { CoinOffer, buyCoinPack, coinOffers } from "./store";
 import { GAME_W, TABLES, ensureTileSkin, panelTexture, rackPreviewKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
-import { centerOnTallScreens, makeButton, makeLabel, topY, fitCamera } from "./ui";
+import { centerOnTallScreens, type Button, makeButton, makeLabel, topY, fitCamera } from "./ui";
 
 type Tab = "tile" | "table" | "rack" | "coins";
 
 export class ShopScene extends Phaser.Scene {
   private tab: Tab = "tile";
+  private tabs: { tab: Tab; on: Button; off: Button }[] = [];
   private rows: Phaser.GameObjects.GameObject[] = [];
   private coinsLbl: Phaser.GameObjects.Image | null = null;
   private msg: Phaser.GameObjects.Image | null = null;
@@ -28,18 +29,29 @@ export class ShopScene extends Phaser.Scene {
     makeLabel(this, GAME_W / 2, 50, "Shop", PAL.gold, 3);
     this.add.image(GAME_W - 70, topY(18), "coin").setScale(2);
     const tabs: [Tab, string][] = [["tile", "Tiles"], ["table", "Tables"], ["rack", "Racks"], ["coins", "Coins"]];
-    tabs.forEach(([t, label], i) => makeButton(this, 39 + i * 70, 84, 62, label, () => this.show(t)));
+    this.tabs = [];
+    // Two buttons per tab, one in each tone: the open tab is the red one.
+    tabs.forEach(([t, label], i) => {
+      const mk = (tone: "red" | "black") => makeButton(this, 39 + i * 70, 84, 62, label, () => this.show(t), true, 2, tone);
+      this.tabs.push({ tab: t, on: mk("red"), off: mk("black") });
+    });
+    const off3 = account.onNotice((m) => this.say(m, PAL.gold));
     const off1 = account.onChange(() => this.show(this.tab));
     const off2 = account.onError((m) => this.say(m, PAL.danger));
     this.events.once("shutdown", () => {
       off1();
       off2();
+      off3();
     });
     this.show("tile");
   }
 
   private show(tab: Tab) {
     this.tab = tab;
+    for (const t of this.tabs) {
+      t.on.setVisible(t.tab === tab);
+      t.off.setVisible(t.tab !== tab);
+    }
     for (const o of this.rows) o.destroy();
     this.rows = [];
     const p = account.profile;
@@ -50,7 +62,7 @@ export class ShopScene extends Phaser.Scene {
     if (tab === "coins") return this.showCoins();
 
     COSMETICS.filter((c) => c.kind === tab).forEach((item, i) => this.itemRow(item, 136 + i * 62));
-    this.keep(makeLabel(this, GAME_W / 2, 470, `Level ${levelFor(p.xp)} · ${p.wins} wins`, PAL.hint));
+    this.keep(makeLabel(this, GAME_W / 2, 470, `Level ${levelFor(p.xp)} · ${p.wins} ${p.wins === 1 ? "win" : "wins"}`, PAL.hint));
   }
 
   private keep<T extends Phaser.GameObjects.GameObject>(o: T): T {
@@ -77,13 +89,13 @@ export class ShopScene extends Phaser.Scene {
       this.keep(this.add.rectangle(39, y - 2, 26, 20, hex(base)));
       this.keep(this.add.rectangle(37, y - 4, 14, 10, hex(hi)));
     }
-    this.keep(makeLabel(this, 64, y - 8, item.name, PAL.white).setOrigin(0, 0.5));
     const equipped = p.equipped[item.kind] === item.id;
     const have = owns(p, item.id);
     let hint = "";
     if (!have && item.unlock.level) hint = `Level ${item.unlock.level}`;
-    else if (!have && item.unlock.wins) hint = `${item.unlock.wins} WINS`;
+    else if (!have && item.unlock.wins) hint = `${item.unlock.wins} wins`;
     else if (isEarned(p, item) && (item.unlock.level || item.unlock.wins)) hint = "Unlocked";
+    this.keep(makeLabel(this, 64, hint ? y - 8 : y, item.name, PAL.white).setOrigin(0, 0.5));
     if (hint) this.keep(makeLabel(this, 64, y + 8, hint, PAL.hint).setOrigin(0, 0.5));
 
     const bx = 236;
@@ -117,7 +129,8 @@ export class ShopScene extends Phaser.Scene {
       this.keep(makeLabel(this, 50, y, `${o.coins}`, PAL.gold, 3).setOrigin(0, 0.5));
       this.keep(makeButton(this, 222, y, 108, o.price, () => this.buyPack(o), true, 2, "blue"));
     });
-    this.keep(makeButton(this, GAME_W / 2, 380, 200, "Daily bonus +50", () => account.daily(), true, 2, "red"));
+    const [dailyLabel, dailyReady] = account.dailyLabel("Daily bonus +50");
+    this.keep(makeButton(this, GAME_W / 2, 380, 200, dailyLabel, () => account.daily(), dailyReady, 2, "red"));
   }
 
   private async buyPack(o: CoinOffer) {
