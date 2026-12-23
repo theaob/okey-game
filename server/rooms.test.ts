@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEAL_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, TURN_MS, type ServerMsg } from "../src/net/protocol";
+import { DEAL_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, PUFF_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, TURN_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
 /** Manual clock so tests can fast-forward bot turns and timeouts. */
@@ -220,6 +220,29 @@ describe("profiles, shop and gifts", () => {
     expect(a.last("error")!.msg).toBe("no one to gift");
     a.send({ t: "gift", to: 2, gift: "trophy" });
     expect(a.last("error")!.msg).toBe("not enough coins");
+  });
+
+  it("shows a hookah puff to the others, for free and not too often", () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
+    b.send({ t: "join", code: a.last("room")!.code });
+    const puffs = () => b.inbox.filter((m) => m.t === "puff");
+    a.send({ t: "puff" });
+    expect(puffs()).toHaveLength(0); // still in the waiting room
+    a.send({ t: "start" });
+    a.send({ t: "puff" });
+    a.send({ t: "puff" });
+    expect(puffs()).toEqual([{ t: "puff", from: 0 }]);
+    expect(a.last("puff")).toBeUndefined();
+    timers.advance(PUFF_MS);
+    a.send({ t: "puff" });
+    expect(puffs()).toHaveLength(2);
+    expect(a.last("error")).toBeUndefined();
+    const { coins, xp } = lobby.store.get("aaaaaaaaaaaaaaaa");
+    expect([coins, xp]).toEqual([100, 0]);
   });
 
   it("awards XP and coins to humans when an online round ends", () => {

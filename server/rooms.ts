@@ -3,7 +3,7 @@ import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
 import {
-  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, NEXT_ROUND_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
+  BOT_DELAY_MS, ClientMsg, DEAL_GRACE_MS, DEAL_MS, DROPPED_DELAY_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, NEXT_ROUND_MS, PUFF_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, ROOM_CODE_LEN, SeatSummary, ServerMsg, TURN_MS,
 } from "../src/net/protocol";
 import { PurchaseVerifier, noVerifier } from "./billing";
 import { ModerationStore } from "./moderation";
@@ -24,6 +24,8 @@ interface Seat {
   left?: boolean;
   /** Let their last turn time out: turns are short until they play again. */
   idle?: boolean;
+  /** When they last puffed on their hookah. */
+  puffAt?: number;
 }
 
 /** What a player whose nickname was banned is called. */
@@ -202,6 +204,9 @@ export class Room {
         if (!this.match?.over) return "round not over";
         this.nextRound();
         return null;
+      case "puff":
+        this.puff(seat);
+        return null;
       default:
         return null;
     }
@@ -234,6 +239,15 @@ export class Room {
     this.seats[from]!.conn?.send({ t: "profile", profile: p });
     for (const s of this.seats) s?.conn?.send({ t: "gift", from, to, gift: giftId });
     return null;
+  }
+
+  /** Shows a hookah puff to everyone else. One sent too soon is dropped, with a little slack for network jitter. */
+  private puff(seat: number): void {
+    const s = this.seats[seat]!;
+    const now = this.timers.now();
+    if (!this.match || (s.puffAt !== undefined && now - s.puffAt < PUFF_MS - 500)) return;
+    s.puffAt = now;
+    this.seats.forEach((o, i) => i !== seat && o?.conn?.send({ t: "puff", from: seat }));
   }
 
   /** One player reports another's nickname. Bots and empty seats can't be reported. */

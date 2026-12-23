@@ -465,6 +465,17 @@ export function buildTextures(scene: Phaser.Scene) {
   // Gift sprites.
   for (const [id, cv] of Object.entries(giftCanvases())) tex.addCanvas(`gift:${id}`, cv);
 
+  // Hookah: coal glowing low, and bright while someone puffs.
+  tex.addCanvas("hookah", hookahCanvas("#b8432a", "#7d2a20"));
+  tex.addCanvas("hookah-lit", hookahCanvas("#ffd257", "#ff7a2e"));
+  // One cel-shaded curl of smoke.
+  {
+    const [cv, ctx] = canvas(9, 8);
+    const px = ["...HHH...", ".HHHHHHH.", "HHHHHHHHS", "HHHHHHHSS", "HHHHHHSSS", "SHHHHSSSS", ".SSSSSSS.", "...SSS..."];
+    px.forEach((row, y) => [...row].forEach((ch, x) => ch !== "." && rect(ctx, ch === "H" ? "#f4f1ea" : "#c9cbd6", x, y, 1, 1)));
+    tex.addCanvas("smoke", cv);
+  }
+
   // Slot highlight for drop targets.
   {
     const [cv, ctx] = canvas(TILE_W, TILE_H);
@@ -646,6 +657,28 @@ const GIFT_MAPS: Record<string, { map: string[]; colors: Record<string, string> 
     colors: { o: PAL.ink, Y: PAL.gold, H: "#fff1b8", D: PAL.goldShade },
   },
 };
+
+/** Brass hookah with a glass base; the hose ends in a mouthpiece at the top right. */
+const HOOKAH_MAP = [
+  "......CCCC........", ".....oCcCCo.......", ".....oKKKKo.......", "......oKKo......o.",
+  "....oYYYYYYo...oWo", ".....oooooo....oWo", ".......YD......oRo", ".......YD......oRo",
+  "......oYDo....oRo.", ".......YDooo..oRo.", ".......YDRRRo.oRo.", "......oYDoooRooRo.",
+  ".......YD..oRRRo..", "......oYDo..ooo...", ".....oBBBBo.......", "....oBHBBBBo......",
+  "...oBHBBBBBBo.....", "...oBHBBBBBSo.....", "...oLLLLLLLSo.....", "...oLHLLLLSSo.....",
+  "....oLLLLSSo......", "....oYYYYYYo......", "...oDDDDDDDDo.....", "...oooooooooo.....",
+];
+export const HOOKAH_W = 18;
+export const HOOKAH_H = 24;
+
+function hookahCanvas(coal: string, coalShade: string): HTMLCanvasElement {
+  const colors: Record<string, string> = {
+    o: PAL.ink, C: coal, c: coalShade, K: "#a8603a", Y: PAL.gold, D: PAL.goldShade, W: "#fff1b8", R: "#d93a32",
+    B: "#5fb8c9", H: "#d6f4f7", L: "#2f7fa6", S: "#22597d",
+  };
+  const [cv, ctx] = canvas(HOOKAH_W, HOOKAH_H);
+  HOOKAH_MAP.forEach((row, y) => [...row].forEach((ch, x) => ch !== "." && rect(ctx, colors[ch]!, x, y, 1, 1)));
+  return cv;
+}
 
 function giftCanvases(): Record<string, HTMLCanvasElement> {
   const out: Record<string, HTMLCanvasElement> = {};

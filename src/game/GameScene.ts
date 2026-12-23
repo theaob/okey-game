@@ -6,15 +6,15 @@ import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
 import { Tile, faceOf, isWild } from "../core/tile";
 import { handSize, TableView } from "../core/view";
-import { DEAL_MS } from "../net/protocol";
+import { DEAL_MS, PUFF_MS } from "../net/protocol";
 import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, HOOKAH_H, HOOKAH_W, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { boardKey, recess } from "./shelf";
-import { TileJuice, burst, popIn, popText, ring, shake, squash } from "./juice";
+import { TileJuice, burst, popIn, popText, ring, shake, smoke, squash } from "./juice";
 import { sfx } from "./sfx";
 import { onBack } from "./back";
 import { t as tr, tMsg } from "./i18n";
@@ -44,6 +44,7 @@ let UI = {
   status: [144, 498], timer: [144, 346], me: [144, 372],
   mat: [66, 234, 156, 132],
   goPairs: [144, 210, 80],
+  hookah: [262, 342],
 };
 
 /**
@@ -225,6 +226,7 @@ export class GameScene extends Phaser.Scene {
         status: [CX, RACK_Y - 9], timer: [CX, MID_Y + 44], me: [CX, RACK_Y + 20],
         mat: [CX - 82, MID_Y - 56, 164, 112],
         goPairs: [CX, MID_Y - 76, 112],
+        hookah: [CX + 134, RACK_Y - 28],
       };
     } else {
       CX = 144;
@@ -241,6 +243,7 @@ export class GameScene extends Phaser.Scene {
         status: [144, 498 + DY], timer: [CX, MID_Y + SPREAD], me: [CX, RACK_Y - 10],
         mat: [CX - 78, MID_Y - SPREAD - 27, 156, SPREAD * 2 + 63],
         goPairs: [CX, MID_Y - SPREAD, 80],
+        hookah: [262, RACK_Y - 28],
       };
     }
     SLOT_X0 = RACK_X + 5;
@@ -365,6 +368,13 @@ export class GameScene extends Phaser.Scene {
       this.onDrop(obj, p);
     });
 
+    // Your hookah: tap it for a puff that everyone at the table sees.
+    const [hx, hy] = UI.hookah as [number, number];
+    this.lastPuff = -PUFF_MS;
+    this.hookah = this.add.image(hx, hy, "hookah").setScale(2).setInteractive({ useHandCursor: true, hitArea: new Phaser.Geom.Rectangle(-2, -2, HOOKAH_W + 4, HOOKAH_H + 4), hitAreaCallback: Phaser.Geom.Rectangle.Contains });
+    this.hookah.on("pointerdown", () => this.puff());
+
+    this.ctl.onPuff = (from) => this.playPuff(from);
     this.ctl.onUpdate = (v) => this.update_(v);
     this.ctl.onError = (msg) => this.say(tMsg(msg), PAL.danger, true);
     this.ctl.onGone = () => {
@@ -1579,6 +1589,41 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: lbl, y: y2 - 34, alpha: 0, duration: 1800, delay: 600, onComplete: () => lbl.destroy() });
       },
     });
+  }
+
+  // ---------- hookah ----------
+
+  private hookah!: Phaser.GameObjects.Image;
+  private lastPuff = 0;
+
+  private puff() {
+    if (!this.v || this.time.now - this.lastPuff < PUFF_MS) return;
+    this.lastPuff = this.time.now;
+    this.ctl.puff();
+    squash(this, this.hookah, 0.12);
+    this.smokeFrom(this.hookah, true);
+  }
+
+  /** Someone else puffs: their hookah appears beside their badge for a moment. */
+  private playPuff(from: number) {
+    if (!this.v || this.rel(from) === 0) return;
+    const d = this.rel(from);
+    const [bx, by] = SEAT[d]!.badge;
+    // The top player's goes beside the badge, clear of their rack; the others' below it.
+    const [x, y] = d === 2 ? [bx + (LANDSCAPE ? -1 : 1) * (BADGE_W / 2 + 14), by] : [bx, by + BADGE_H / 2 + 14];
+    const img = this.add.image(x, y, "hookah").setAlpha(0).setDepth(8);
+    this.tweens.add({ targets: img, alpha: 1, duration: 200 });
+    this.tweens.add({ targets: img, alpha: 0, duration: 400, delay: 3000, onComplete: () => img.destroy() });
+    this.smokeFrom(img, false);
+  }
+
+  /** The coal lights up while the water bubbles, then smoke leaves the mouthpiece. */
+  private smokeFrom(img: Phaser.GameObjects.Image, mine: boolean) {
+    const k = mine ? 2 : 1;
+    sfx.bubble(mine);
+    img.setTexture("hookah-lit");
+    this.time.delayedCall(1100, () => img.active && img.setTexture("hookah"));
+    smoke(this, img.x + (HOOKAH_W / 2 - 1.5) * k, img.y - (HOOKAH_H / 2 - 4) * k, mine ? 1 : 0.8, 750);
   }
 
   // ---------- round over ----------

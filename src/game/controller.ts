@@ -15,8 +15,12 @@ export interface Controller {
   onError: (msg: string) => void;
   /** The game can't be carried on: the server closed it while we were away. */
   onGone: () => void;
+  /** Another player took a puff on their hookah. */
+  onPuff: (from: number) => void;
   act(a: Action): void;
   nextRound(): void;
+  /** Let the others see you puff on your hookah. */
+  puff(): void;
   /** Stop playing while the player is on the menu; resume() carries on. */
   pause(): void;
   resume(): void;
@@ -32,6 +36,7 @@ export class LocalController implements Controller {
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
   onGone: () => void = () => {};
+  onPuff: (from: number) => void = () => {};
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private names = [t("You"), "Bot 1", "Bot 2", "Bot 3"];
@@ -63,6 +68,9 @@ export class LocalController implements Controller {
     this.emit();
     this.runBots();
   }
+
+  /** Nobody else is at the table to see it. */
+  puff() {}
 
   pause() {
     this.paused = true;
@@ -121,6 +129,7 @@ export class OnlineController implements Controller {
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
   onGone: () => void = () => {};
+  onPuff: (from: number) => void = () => {};
   onRoom: (r: RoomState) => void = () => {};
   onClose: () => void = () => {};
   onGift: (from: number, to: number, gift: string) => void = () => {};
@@ -177,12 +186,17 @@ export class OnlineController implements Controller {
   gift(to: number, gift: string) {
     this.send({ t: "gift", to, gift });
   }
+  puff() {
+    // Not worth saving up while offline.
+    if (this.ws?.readyState === WebSocket.OPEN) this.raw({ t: "puff" });
+  }
   report(seat: number) {
     this.send({ t: "report", seat });
   }
   /** The server keeps our seat (and plays out our turns) while we're on the menu. */
   pause() {
     this.onGift = () => {};
+    this.onPuff = () => {};
     this.onReported = () => {};
   }
   resume() {}
@@ -232,6 +246,9 @@ export class OnlineController implements Controller {
         break;
       case "gift":
         this.onGift(m.from, m.to, m.gift);
+        break;
+      case "puff":
+        this.onPuff(m.from);
         break;
       case "reported":
         this.onReported(m.seat);
