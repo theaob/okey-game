@@ -465,9 +465,9 @@ export function buildTextures(scene: Phaser.Scene) {
   // Gift sprites.
   for (const [id, cv] of Object.entries(giftCanvases())) tex.addCanvas(`gift:${id}`, cv);
 
-  // Hookah: coal glowing low, and bright while someone puffs.
-  tex.addCanvas("hookah", hookahCanvas("#b8432a", "#7d2a20"));
-  tex.addCanvas("hookah-lit", hookahCanvas("#ffd257", "#ff7a2e"));
+  // Hookah gift: coal glowing low, and bright while someone puffs.
+  tex.addCanvas("gift:hookah", hookahCanvas("#b8432a", "#7d2a20"));
+  tex.addCanvas("gift:hookah-lit", hookahCanvas("#ffd257", "#ff7a2e"));
   // One cel-shaded curl of smoke.
   {
     const [cv, ctx] = canvas(9, 8);

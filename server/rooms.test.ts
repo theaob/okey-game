@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HOOKAH_PUFFS } from "../src/core/economy";
 import { DEAL_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, PUFF_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, TURN_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
@@ -216,33 +217,52 @@ describe("profiles, shop and gifts", () => {
     a.send({ t: "gift", to: 1, gift: "simit" });
     expect(b.last("gift")).toEqual({ t: "gift", from: 0, to: 1, gift: "simit" });
     expect(a.last("profile")!.profile.coins).toBe(75);
+    a.send({ t: "gift", to: 1, gift: "hookah" });
+    expect(b.last("gift")).toEqual({ t: "gift", from: 0, to: 1, gift: "hookah" });
+    expect(a.last("profile")!.profile.coins).toBe(35);
     a.send({ t: "gift", to: 0, gift: "tea" });
     expect(a.last("error")!.msg).toBe("no one to gift");
     a.send({ t: "gift", to: 2, gift: "trophy" });
     expect(a.last("error")!.msg).toBe("not enough coins");
   });
 
-  it("shows a hookah puff to the others, for free and not too often", () => {
+  it("lets whoever was given a hookah smoke it, and shows everyone", () => {
     const timers = new FakeTimers();
     const lobby = new Lobby(timers);
     const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
     a.send({ t: "create" });
     const b = client(lobby, "bbbbbbbbbbbbbbbb", "B");
     b.send({ t: "join", code: a.last("room")!.code });
-    const puffs = () => b.inbox.filter((m) => m.t === "puff");
-    a.send({ t: "puff" });
-    expect(puffs()).toHaveLength(0); // still in the waiting room
     a.send({ t: "start" });
-    a.send({ t: "puff" });
-    a.send({ t: "puff" });
-    expect(puffs()).toEqual([{ t: "puff", from: 0 }]);
-    expect(a.last("puff")).toBeUndefined();
-    timers.advance(PUFF_MS);
-    a.send({ t: "puff" });
-    expect(puffs()).toHaveLength(2);
-    expect(a.last("error")).toBeUndefined();
-    const { coins, xp } = lobby.store.get("aaaaaaaaaaaaaaaa");
-    expect([coins, xp]).toEqual([100, 0]);
+    const puffs = (c: typeof a) => c.inbox.filter((m) => m.t === "puff" && m.from === 1);
+    b.send({ t: "puff" });
+    expect(puffs(a)).toHaveLength(0); // nobody gave them one
+    a.send({ t: "gift", to: 1, gift: "hookah" });
+    expect(a.last("profile")!.profile.coins).toBe(60);
+    expect(a.last("state")!.view.hookahs).toEqual([0, HOOKAH_PUFFS, 0, 0]);
+    b.send({ t: "puff" });
+    b.send({ t: "puff" }); // too soon
+    expect(puffs(a)).toEqual([{ t: "puff", from: 1, left: HOOKAH_PUFFS - 1 }]);
+    expect(puffs(b)).toEqual(puffs(a));
+    for (let i = 0; i < HOOKAH_PUFFS + 2; i++) {
+      timers.advance(PUFF_MS);
+      b.send({ t: "puff" });
+    }
+    expect(puffs(a)).toHaveLength(HOOKAH_PUFFS);
+    expect(a.last("puff")!.left).toBe(0);
+    expect(b.last("puff")!.left).toBe(0);
+    expect(b.last("error")).toBeUndefined();
+  });
+
+  it("has a bot smoke the hookah it was given on its turns", () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "A");
+    a.send({ t: "create" });
+    a.send({ t: "start" });
+    a.send({ t: "gift", to: 1, gift: "hookah" });
+    timers.advance(TURN_MS * 3);
+    expect(a.last("puff")).toMatchObject({ from: 1 });
   });
 
   it("awards XP and coins to humans when an online round ends", () => {
@@ -363,7 +383,9 @@ describe("dropped connections", () => {
     expect(again.last("state")!.view.pileCount).toBe(before.pileCount);
     timers.advance(EMPTY_ROOM_MS * 2);
     expect(lobby.rooms.size).toBe(1);
-    expect(again.last("state")!.view.pileCount).not.toBe(before.pileCount);
+    // A later round can happen to have the same pile size, so compare the round too.
+    const at = (v: typeof before) => `${v.roundNo}:${v.pileCount}`;
+    expect(at(again.last("state")!.view)).not.toBe(at(before));
     again.s.leave();
     timers.advance(EMPTY_ROOM_MS);
     expect(lobby.rooms.size).toBe(0);

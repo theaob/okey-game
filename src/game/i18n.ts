@@ -156,6 +156,8 @@ export const TR: Record<string, string> = {
   "Nothing yet": "Henüz yok",
   Close: "Kapat",
   // Gifts
+  Hookah: "Nargile",
+  "Tap your hookah to smoke": "İçmek için nargilene dokun",
   "Gift to {0}": "Hediye: {0}",
   Tea: "Çay",
   Simit: "Simit",

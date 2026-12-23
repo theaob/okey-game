@@ -15,12 +15,8 @@ export interface Controller {
   onError: (msg: string) => void;
   /** The game can't be carried on: the server closed it while we were away. */
   onGone: () => void;
-  /** Another player took a puff on their hookah. */
-  onPuff: (from: number) => void;
   act(a: Action): void;
   nextRound(): void;
-  /** Let the others see you puff on your hookah. */
-  puff(): void;
   /** Stop playing while the player is on the menu; resume() carries on. */
   pause(): void;
   resume(): void;
@@ -36,7 +32,6 @@ export class LocalController implements Controller {
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
   onGone: () => void = () => {};
-  onPuff: (from: number) => void = () => {};
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private names = [t("You"), "Bot 1", "Bot 2", "Bot 3"];
@@ -68,9 +63,6 @@ export class LocalController implements Controller {
     this.emit();
     this.runBots();
   }
-
-  /** Nobody else is at the table to see it. */
-  puff() {}
 
   pause() {
     this.paused = true;
@@ -129,10 +121,11 @@ export class OnlineController implements Controller {
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
   onGone: () => void = () => {};
-  onPuff: (from: number) => void = () => {};
   onRoom: (r: RoomState) => void = () => {};
   onClose: () => void = () => {};
   onGift: (from: number, to: number, gift: string) => void = () => {};
+  /** Someone smoked their hookah; view.hookahs already has what is left. */
+  onPuff: (from: number) => void = () => {};
   onReported: (seat: number) => void = () => {};
   private ws: WebSocket | null = null;
   private queue: ClientMsg[] = [];
@@ -248,6 +241,7 @@ export class OnlineController implements Controller {
         this.onGift(m.from, m.to, m.gift);
         break;
       case "puff":
+        if (this.view?.hookahs) this.view.hookahs[m.from] = m.left;
         this.onPuff(m.from);
         break;
       case "reported":

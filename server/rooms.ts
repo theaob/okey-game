@@ -1,4 +1,4 @@
-import { GIFTS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, isFresh, levelFor, rackSkinOf } from "../src/core/economy";
+import { GIFTS, HOOKAH_PUFFS, awardRound, buyItem, claimDaily, equipItem, spendOnGift, REWARDS, COIN_PACKS, isFresh, levelFor, rackSkinOf } from "../src/core/economy";
 import { DEFAULT_MODE, GameMode, Match, PLAYABLE_MODES } from "../src/core/match";
 import { PLAYERS } from "../src/core/okey101";
 import { viewFor } from "../src/core/view";
@@ -24,7 +24,8 @@ interface Seat {
   left?: boolean;
   /** Let their last turn time out: turns are short until they play again. */
   idle?: boolean;
-  /** When they last puffed on their hookah. */
+  /** Puffs left on a hookah someone gave them. */
+  puffs?: number;
   puffAt?: number;
 }
 
@@ -238,16 +239,22 @@ export class Room {
     this.store.touch();
     this.seats[from]!.conn?.send({ t: "profile", profile: p });
     for (const s of this.seats) s?.conn?.send({ t: "gift", from, to, gift: giftId });
+    if (giftId === "hookah") {
+      const s = this.seats[to]!;
+      s.puffs = (s.puffs ?? 0) + HOOKAH_PUFFS;
+      this.broadcast();
+    }
     return null;
   }
 
-  /** Shows a hookah puff to everyone else. One sent too soon is dropped, with a little slack for network jitter. */
+  /** Smokes a gifted hookah, shown to the whole table. Taps that come too soon are ignored. */
   private puff(seat: number): void {
     const s = this.seats[seat]!;
     const now = this.timers.now();
-    if (!this.match || (s.puffAt !== undefined && now - s.puffAt < PUFF_MS - 500)) return;
+    if (!this.match || !s.puffs || (s.puffAt !== undefined && now - s.puffAt < PUFF_MS)) return;
     s.puffAt = now;
-    this.seats.forEach((o, i) => i !== seat && o?.conn?.send({ t: "puff", from: seat }));
+    s.puffs--;
+    for (const o of this.seats) o?.conn?.send({ t: "puff", from: seat, left: s.puffs });
   }
 
   /** One player reports another's nickname. Bots and empty seats can't be reported. */
@@ -307,6 +314,8 @@ export class Room {
       m.playBot(cur, s.bot);
       this.schedule();
       this.broadcast();
+      // Bots enjoy a hookah between their turns.
+      if (s.bot) this.puff(cur);
     }, delay);
   }
 
@@ -322,6 +331,7 @@ export class Room {
       connected: this.seats.map((s) => !!s && (s.bot || !!s.conn)),
       // A dropped player keeps their own rack while a bot plays for them.
       rackSkins: this.seats.map((s) => (s && !s.token.startsWith("bot-") ? rackSkinOf(this.store.get(s.token)) : "rack.classic")),
+      hookahs: this.seats.map((s) => s?.puffs ?? 0),
     };
     this.seats.forEach((s, i) => {
       if (!s?.conn) return;

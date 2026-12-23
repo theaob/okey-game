@@ -98,10 +98,9 @@ Everything is cosmetic and never affects who wins.
 - **Unlockables:** tile skins and table felts. Some unlock by level or wins,
   others cost coins. See `src/core/economy.ts` for the catalog and prices.
 - **Gifts:** in an online room, tap a player's badge to send tea, simit, a
-  rose or a trophy. Everyone at the table sees it fly over.
-- **Hookah:** tap the hookah beside your rack to take a puff. Everyone at the table
-  sees the smoke. It is free and is not sold in the shop: Google Play doesn't allow
-  apps that facilitate tobacco sales, so keep it out of coins and coin packs.
+  hookah, a rose or a trophy. Everyone at the table sees it fly over. A hookah
+  stands by the player who got it: they tap it to smoke, 10 puffs in all, and everyone
+  sees the smoke. The Play listing has to declare tobacco for it.
 
 Profiles live on the server, keyed by a device token, and are saved to
 `$DATA_DIR/profiles.json` (`/data` in the Docker image, so mount a volume).

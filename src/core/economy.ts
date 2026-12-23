@@ -44,9 +44,13 @@ export interface Gift {
 export const GIFTS: Gift[] = [
   { id: "tea", name: "Tea", price: 10 },
   { id: "simit", name: "Simit", price: 25 },
+  { id: "hookah", name: "Hookah", price: 40 },
   { id: "rose", name: "Rose", price: 60 },
   { id: "trophy", name: "Trophy", price: 250 },
 ];
+
+/** A gifted hookah is good for this many puffs; another one adds as many again. */
+export const HOOKAH_PUFFS = 10;
 
 /** Google Play one-time consumable products. Prices are set in the Play Console. */
 export const COIN_PACKS = [
