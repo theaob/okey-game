@@ -1,11 +1,12 @@
 import Phaser from "phaser";
-import { COSMETICS, CosmeticItem, isEarned, levelFor, owns } from "../core/economy";
+import { COSMETICS, CosmeticItem, levelFor, owns } from "../core/economy";
 import { account } from "./account";
 import { onBack } from "./back";
 import { t, tMsg } from "./i18n";
-import { PAL, hex } from "./palette";
+import { PAL } from "./palette";
+import { LEDGE, board, bottomY, coinCount, recess, tableSwatchKey, toast, topBar } from "./shelf";
 import { CoinOffer, buyCoinPack, coinOffers } from "./store";
-import { GAME_W, TABLES, ensureTileSkin, panelTexture, rackPreviewKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { GAME_W, RACK_H, RACK_ROWS, TILE_H, TILE_W, ensureTileSkin, labelWidth, rackPreviewKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { centerOnTallScreens, type Button, makeButton, makeLabel, topY, fitCamera } from "./ui";
 
 type Tab = "tile" | "table" | "rack" | "coins";
@@ -14,8 +15,6 @@ export class ShopScene extends Phaser.Scene {
   private tab: Tab = "tile";
   private tabs: { tab: Tab; on: Button; off: Button }[] = [];
   private rows: Phaser.GameObjects.GameObject[] = [];
-  private coinsLbl: Phaser.GameObjects.Image | null = null;
-  private msg: Phaser.GameObjects.Image | null = null;
   private offers: CoinOffer[] | null = null;
   private bg!: Phaser.GameObjects.Image;
 
@@ -27,19 +26,18 @@ export class ShopScene extends Phaser.Scene {
     fitCamera(this);
     account.connect();
     this.bg = this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    makeButton(this, 32, topY(18), 58, t("Back"), () => this.scene.start("menu"));
-    makeLabel(this, GAME_W / 2, 50, t("Shop"), PAL.gold, 3);
-    this.add.image(GAME_W - 70, topY(18), "coin").setScale(2);
+    topBar(this, t("Shop"), t("Back"), () => this.scene.start("menu"));
+    this.rows = [];
     const tabs: [Tab, string][] = [["tile", t("Tiles")], ["table", t("Tables")], ["rack", t("Racks")], ["coins", t("Coins")]];
     this.tabs = [];
-    // Two buttons per tab, one in each tone: the open tab is the red one.
+    // Two buttons per tab, one in each tone: the open tab is an ivory tile, the rest are wood.
     tabs.forEach(([tab, label], i) => {
-      const mk = (tone: "red" | "black") => makeButton(this, 39 + i * 70, 84, 62, label, () => this.show(tab), true, 2, tone);
-      this.tabs.push({ tab, on: mk("red"), off: mk("black") });
+      const mk = (tone: "red" | "wood") => makeButton(this, 39 + i * 70, topY(58), 66, label, () => this.show(tab), true, 2, tone);
+      this.tabs.push({ tab, on: mk("red"), off: mk("wood") });
     });
-    const off3 = account.onNotice((m) => this.say(m, PAL.gold));
+    const off3 = account.onNotice((m) => toast(this, m, PAL.gold));
     const off1 = account.onChange(() => this.show(this.tab));
-    const off2 = account.onError((m) => this.say(tMsg(m), PAL.danger));
+    const off2 = account.onError((m) => toast(this, tMsg(m), PAL.danger));
     this.events.once("shutdown", () => {
       off1();
       off2();
@@ -60,12 +58,19 @@ export class ShopScene extends Phaser.Scene {
     const p = account.profile;
     this.bg.setTexture(tableKey(this, p.equipped.table));
     useTileSkin(this, p.equipped.tile);
-    this.coinsLbl?.destroy();
-    this.coinsLbl = makeLabel(this, GAME_W - 60, topY(18), `${p.coins}`, PAL.gold, 2).setOrigin(0, 0.5);
-    if (tab === "coins") return this.showCoins();
+    coinCount(this, p.coins).forEach((o) => this.keep(o));
+    if (tab === "coins") return void this.showCoins();
 
-    COSMETICS.filter((c) => c.kind === tab).forEach((item, i) => this.itemRow(item, 136 + i * 62));
-    this.keep(makeLabel(this, GAME_W / 2, 470, p.wins === 1 ? t("Level {0} · {1} win", levelFor(p.xp), 1) : t("Level {0} · {1} wins", levelFor(p.xp), p.wins), PAL.hint));
+    // The first item gets a shelf to itself, the rest stand two to a shelf.
+    const items = COSMETICS.filter((c) => c.kind === tab);
+    const rows = 1 + Math.ceil((items.length - 1) / 2);
+    const [top, rowH] = this.shelves(rows, 28, 58);
+    items.forEach((item, i) => {
+      const y = top + rowH * (Math.floor((i + 1) / 2) + 1);
+      if (i === 0) this.item(item, GAME_W / 2, y - 58, rowH - 66, true);
+      else this.item(item, GAME_W / 2 + (i % 2 ? -67 : 67), y - 58, rowH - 66, false);
+    });
+    this.keep(makeLabel(this, GAME_W / 2, bottomY() - 17, p.wins === 1 ? t("Level {0} · {1} win", levelFor(p.xp), 1) : t("Level {0} · {1} wins", levelFor(p.xp), p.wins), PAL.hint, 1));
   }
 
   private keep<T extends Phaser.GameObjects.GameObject>(o: T): T {
@@ -73,83 +78,105 @@ export class ShopScene extends Phaser.Scene {
     return o;
   }
 
-  private itemRow(item: CosmeticItem, y: number) {
+  /**
+   * The board under the tabs, with evenly spaced shelves, each `below` px above the end of
+   * its row. Returns the top and the row height.
+   */
+  private shelves(rows: number, footer: number, below: number): [number, number] {
+    const top = topY(80);
+    const h = bottomY() - top;
+    const rowH = (h - footer) / rows;
+    this.keep(board(this, top, h, Array.from({ length: rows }, (_, i) => rowH * (i + 1) - below)));
+    return [top, rowH];
+  }
+
+  /** One item: standing on the shelf at y, at most h tall, with its name and button below. */
+  private item(item: CosmeticItem, x: number, y: number, h: number, wide: boolean) {
     const p = account.profile;
-    this.keep(this.add.image(GAME_W / 2, y, panelTexture(this, 276, 56)));
-    // Preview.
     if (item.kind === "tile") {
       const skin = ensureTileSkin(this, item.id);
-      this.keep(this.add.image(30, y, tileKey(0, 7, false, false, skin)).setScale(tileScale()));
-      this.keep(this.add.image(48, y, tileKey(2, 12, false, false, skin)).setScale(tileScale()));
+      const faces: [number, number, boolean][] = wide ? [[0, 7, false], [1, 8, false], [2, 12, false], [3, 1, false], [0, 0, true]] : [[0, 7, false], [2, 12, false]];
+      const k = Math.min(wide ? 2.4 : 2.8, h / TILE_H);
+      faces.forEach(([c, n, joker], i) =>
+        this.keep(this.add.image(x + (i - (faces.length - 1) / 2) * (TILE_W * k + 5), y, tileKey(c, n, joker, false, skin)).setOrigin(0.5, 1).setScale(k * tileScale())),
+      );
     } else if (item.kind === "rack") {
-      this.keep(this.add.image(39, y, rackPreviewKey(this, item.id)));
+      const w = wide ? 240 : 116;
+      // The whole two-row rack where there is room for it, else a single row.
+      const rows = h >= RACK_H ? RACK_ROWS : [5];
+      const rackH = h >= RACK_H ? RACK_H : 44;
+      this.keep(this.add.image(x, y, rackPreviewKey(this, item.id, w, rackH, rows)).setOrigin(0.5, 1));
       const skin = ensureTileSkin(this, p.equipped.tile);
-      this.keep(this.add.image(20, y - 14, tileKey(1, 10, false, false, skin)).setOrigin(0).setScale(tileScale()));
-      this.keep(this.add.image(38, y - 14, tileKey(3, 11, false, false, skin)).setOrigin(0).setScale(tileScale()));
-    } else {
-      const [hi, base, shade] = TABLES[item.id]!;
-      this.keep(this.add.rectangle(39, y, 34, 30, hex(shade)).setStrokeStyle(1, 0x1b1424));
-      this.keep(this.add.rectangle(39, y - 2, 26, 20, hex(base)));
-      this.keep(this.add.rectangle(37, y - 4, 14, 10, hex(hi)));
-    }
-    const equipped = p.equipped[item.kind] === item.id;
-    const have = owns(p, item.id);
-    let hint = "";
-    if (!have && item.unlock.level) hint = t("Level {0}", item.unlock.level);
-    else if (!have && item.unlock.wins) hint = t("{0} wins needed", item.unlock.wins);
-    else if (isEarned(p, item) && (item.unlock.level || item.unlock.wins)) hint = t("Unlocked");
-    this.keep(makeLabel(this, 64, hint ? y - 8 : y, t(item.name), PAL.white).setOrigin(0, 0.5));
-    if (hint) this.keep(makeLabel(this, 64, y + 8, hint, PAL.hint).setOrigin(0, 0.5));
+      const n = wide ? 5 : 2;
+      for (let i = 0; i < n; i++)
+        rows.forEach((ry, row) =>
+          this.keep(this.add.image(x - w / 2 + 12 + i * 23, y - rackH + ry, tileKey(row ? 2 : 1, 9 + i, false, false, skin)).setOrigin(0).setScale(tileScale())),
+        );
+    } else this.keep(this.add.image(x, y, tableSwatchKey(this, item.id, wide ? 240 : 112, Math.round(Math.min(h, 96)))).setOrigin(0.5, 1));
 
-    const bx = 236;
-    if (equipped) this.keep(makeLabel(this, bx, y, t("In use"), PAL.gold));
-    else if (have) this.keep(makeButton(this, bx, y, 80, t("Equip"), () => account.equip(item.id), true, 2, "blue"));
-    else if (item.unlock.coins) {
-      const price = item.unlock.coins;
-      this.keep(makeButton(this, bx + 6, y, 68, `${price}`, () => account.buy(item.id), p.coins >= price, 2, "blue"));
-      this.keep(this.add.image(bx - 34, y - 2, "coin").setScale(2).setDepth(5));
-    } else this.keep(makeLabel(this, bx, y, t("Locked"), PAL.btnOffText));
+    const under = y + LEDGE;
+    if (wide) this.keep(makeLabel(this, 18, under + 20, t(item.name)).setOrigin(0, 0.5));
+    else this.keep(makeLabel(this, x, under + 10, t(item.name), PAL.white, labelWidth(t(item.name)) > 126 ? 1 : 2));
+    this.state(item, wide ? GAME_W - 73 : x, under + (wide ? 20 : 34));
+  }
+
+  /** What you can do with an item: use it, buy it, or how to earn it. */
+  private state(item: CosmeticItem, x: number, y: number) {
+    const p = account.profile;
+    const W = 116;
+    const price = item.unlock.coins;
+    if (p.equipped[item.kind] === item.id) this.plate(x, y, W, t("In use"), PAL.gold);
+    else if (owns(p, item.id)) this.keep(makeButton(this, x, y, W, t("Equip"), () => account.equip(item.id), true, 2, "blue"));
+    else if (price) {
+      this.keep(makeButton(this, x, y, W, `   ${price}`, () => account.buy(item.id), p.coins >= price, 2, "blue"));
+      this.keep(this.add.image(x - labelWidth(`${price}`) / 2 - 5, y - 3, "coin").setScale(2));
+    } else {
+      const { level, wins } = item.unlock;
+      this.plate(x, y, W, level ? t("Level {0}", level) : wins ? t("{0} wins needed", wins) : t("Locked"), PAL.hint);
+    }
+  }
+
+  private plate(x: number, y: number, w: number, s: string, color: string) {
+    this.keep(recess(this, x, y, w, 26));
+    this.keep(makeLabel(this, x, y, s, color, labelWidth(s) > w - 6 ? 1 : 2));
   }
 
   private async showCoins() {
-    this.keep(makeLabel(this, GAME_W / 2, 120, t("For gifts and skins"), PAL.hint));
-    this.keep(makeLabel(this, GAME_W / 2, 136, t("Never affects winning"), PAL.hint));
+    const [top, rowH] = this.shelves(4, 34, 14);
+    this.keep(makeLabel(this, GAME_W / 2, bottomY() - 31, t("For gifts and skins"), PAL.hint, 1));
+    this.keep(makeLabel(this, GAME_W / 2, bottomY() - 18, t("Never affects winning"), PAL.hint, 1));
+    const shelfY = (i: number) => top + rowH * (i + 1) - 14;
+    const [dailyLabel, dailyReady] = account.dailyLabel(t("Daily bonus +50"));
+    this.keep(makeButton(this, GAME_W / 2, shelfY(3) - 24, 240, dailyLabel, () => account.daily(), dailyReady, 2, "red"));
     if (!this.offers) {
-      const loading = this.keep(makeLabel(this, GAME_W / 2, 180, t("Loading…"), PAL.white));
+      const loading = this.keep(makeLabel(this, GAME_W / 2, shelfY(0) - 24, t("Loading…"), PAL.white));
       try {
         this.offers = await coinOffers();
       } catch {
         this.offers = [];
       }
+      if (!loading.active) return; // another tab, or another screen, by now
       loading.destroy();
-      if (this.tab !== "coins") return;
     }
-    if (this.offers.length === 0) this.keep(makeLabel(this, GAME_W / 2, 180, t("Store unavailable"), PAL.danger));
+    if (this.offers.length === 0) this.keep(makeLabel(this, GAME_W / 2, shelfY(0) - 24, t("Store unavailable"), PAL.ivory));
     this.offers.forEach((o, i) => {
-      const y = 180 + i * 62;
-      this.keep(this.add.image(GAME_W / 2, y, panelTexture(this, 276, 56)));
-      for (let k = 0; k <= i; k++) this.keep(this.add.image(24 + k * 5, y - k * 2, "coin").setScale(2));
-      this.keep(makeLabel(this, 50, y, `${o.coins}`, PAL.gold, 3).setOrigin(0, 0.5));
-      this.keep(makeButton(this, 222, y, 108, o.price, () => this.buyPack(o), true, 2, "blue"));
+      const y = shelfY(i);
+      // One, two or three piles of coins, by pack.
+      for (let k = 0; k <= i; k++)
+        for (let j = 0; j < 3 + i; j++) this.keep(this.add.image(30 + k * 19, y - 11 - j * 5, "coin").setScale(3));
+      this.keep(makeLabel(this, 94, y - 24, `${o.coins}`, PAL.gold, 3).setOrigin(0, 0.5));
+      this.keep(makeButton(this, GAME_W - 66, y - 24, 104, o.price, () => this.buyPack(o), true, 2, "blue"));
     });
-    const [dailyLabel, dailyReady] = account.dailyLabel(t("Daily bonus +50"));
-    this.keep(makeButton(this, GAME_W / 2, 380, 200, dailyLabel, () => account.daily(), dailyReady, 2, "red"));
   }
 
   private async buyPack(o: CoinOffer) {
     try {
       const token = await buyCoinPack(o.productId);
-      if (!token) return this.say(t("Purchase cancelled"), PAL.ivory);
+      if (!token) return toast(this, t("Purchase cancelled"), PAL.ivory);
       account.creditPurchase(o.productId, token);
-      this.say(t("Thank you! Adding coins…"), PAL.gold);
+      toast(this, t("Thank you! Adding coins…"), PAL.gold);
     } catch {
-      this.say(t("Purchase failed"), PAL.danger);
+      toast(this, t("Purchase failed"), PAL.danger);
     }
-  }
-
-  private say(s: string, color: string) {
-    this.msg?.destroy();
-    this.msg = makeLabel(this, GAME_W / 2, 494, s, color, s.length > 34 ? 1 : 2);
-    this.time.delayedCall(2500, () => this.msg?.destroy());
   }
 }

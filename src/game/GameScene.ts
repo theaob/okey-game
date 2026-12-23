@@ -11,8 +11,9 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
+import { boardKey, recess } from "./shelf";
 import { TileJuice, burst, popIn, popText, ring, shake, squash } from "./juice";
 import { sfx } from "./sfx";
 import { onBack } from "./back";
@@ -22,14 +23,15 @@ import { HIDDEN_LABEL, isHidden, setHidden } from "./hiddenNames";
 import { type Resume, pauseGame } from "./session";
 
 
-const SLOTS = 15;
+/** 12 to a row leaves room for big tiles, and still fits a full hand with gaps between sets. */
+const SLOTS = 12;
 const ROWS = 2;
 let RACK_X = 2;
 // Bottom-anchored positions are shifted by EXTRA_H on taller phones (set in init).
-let RACK_Y = 382;
-let SLOT_X0 = RACK_X + 6;
-const SLOT_DX = 18;
-let ROW_Y = [RACK_Y + 6, RACK_Y + 33];
+let RACK_Y = 370;
+let SLOT_X0 = RACK_X + 5;
+const SLOT_DX = 23;
+let ROW_Y = RACK_ROWS.map((y) => RACK_Y + y);
 type Rect = { x: number; y: number; w: number; h: number };
 /** Where laid-down sets go, filled in order: one area in portrait, three in landscape. */
 let TABLES: Rect[] = [{ x: 42, y: 132, w: 204, h: 108 }];
@@ -40,23 +42,22 @@ let UI = {
   menu: [32, 18], round: [70, 18], score: [282, 18],
   sort: [40, 466, 74], pairs: [118, 466, 74], open: [220, 466, 130],
   status: [144, 498], timer: [144, 346], me: [144, 372],
-  mat: [62, 234, 164, 132],
-  goPairs: [144, 210, 112],
+  mat: [66, 234, 156, 132],
+  goPairs: [144, 210, 80],
 };
 
 /**
  * Screen positions by seat relative to you (0 = you, then counter-clockwise).
- * The middle of the table is compact: pile and indicator in the centre, each
- * player's discard at the corner on their right (yours bottom right, the one you
- * take from bottom left).
+ * Pile and indicator sit in the middle of the table; each player's discard is at
+ * the corner on their right (yours bottom right, the one you take from bottom left).
+ * Badges are BADGE_W x BADGE_H, given by their centers.
  */
-/** Badge centers; badges are BADGE_W x BADGE_H. */
-const seats = (top: number, dy: number) =>
+const seats = (top: number) =>
   LANDSCAPE ? landSeats() : [
-    { badge: [144, 372 + dy], discard: [204, 340 + dy], rack: null },
-    { badge: [254, 300 + dy], discard: [204, 260 + dy], rack: { x: 275, y: 197 + dy, side: "right" } },
-    { badge: [144, 60 + top], discard: [84, 260 + dy], rack: { x: 144, y: 97 + top, side: "top" } },
-    { badge: [34, 300 + dy], discard: [84, 340 + dy], rack: { x: 13, y: 197 + dy, side: "left" } },
+    { badge: [CX, RACK_Y - 10], discard: [CX + 60, MID_Y + SPREAD], rack: null },
+    { badge: [254, MID_Y + 36], discard: [CX + 60, MID_Y - SPREAD], rack: { x: 275, y: MID_Y - 40, side: "right" } },
+    { badge: [CX, 60 + top], discard: [CX - 60, MID_Y - SPREAD], rack: { x: CX, y: 97 + top, side: "top" } },
+    { badge: [34, MID_Y + 36], discard: [CX - 60, MID_Y + SPREAD], rack: { x: 13, y: MID_Y - 40, side: "left" } },
   ] as const;
 
 /**
@@ -74,15 +75,21 @@ const landSeats = () => {
     { badge: [L + 44, MID_Y + 24], discard: [CX - 60, MID_Y + 40], rack: { x: L + 14, y: MID_Y - 46, side: "left" } },
   ] as const;
 };
-let SEAT: ReturnType<typeof seats> = seats(0, 0);
 const BADGE_W = 66;
 const BADGE_H = 44;
-let PILE_X = 124;
-let INDICATOR_X = 164;
-let MID_Y = 300;
+let PILE_X = 118;
+let INDICATOR_X = 154;
+/** How far right of the indicator the okey itself is shown. */
+const OKEY_DX = 30;
+let MID_Y = 234;
+/** How far above and below the middle the discards sit; grows with taller phones. */
+let SPREAD = 56;
 /** Pile, indicator and discards are drawn larger than rack tiles. */
-const BIG = 1.5;
+let BIG = 1.5;
 const bigScale = () => BIG * tileScale();
+/** Half the height of those larger tiles. */
+const bigHalf = () => (TILE_H * BIG) / 2;
+let SEAT: ReturnType<typeof seats> = seats(0);
 
 /** All 106 tiles but the indicator start in 21 stacks of 5, laid out round the table. */
 const STACK_TILES = 105;
@@ -94,15 +101,15 @@ const STACKS_PER_SEAT = [6, 5, 5, 5];
 function stackPos(d: number, k: number, count: number): [number, number] {
   const off = k - (count - 1) / 2;
   if (LANDSCAPE) {
-    if (d === 0) return [RACK_X + 334 + off * 12, RACK_Y + 50];
+    if (d === 0) return [RACK_X + 334 + off * 12, RACK_Y + 60];
     if (d === 2) return [CX + 46 - off * 12, 44 + TOP];
     if (d === 3) return [SAFE_LEFT + 36, MID_Y - 51 - off * 18];
     return [GAME_W - SAFE_RIGHT - 36, MID_Y - 51 + off * 18];
   }
-  if (d === 0) return [144 + off * 12, 368 + DY];
+  if (d === 0) return [CX + off * 12, RACK_Y - 14];
   if (d === 2) return [144 - off * 12, 121 + TOP];
-  if (d === 3) return [34, 197 + DY - off * 21];
-  return [254, 197 + DY + off * 21];
+  if (d === 3) return [34, MID_Y - 40 - off * 18];
+  return [254, MID_Y - 40 + off * 18];
 }
 let DY = 0;
 /** Top-anchored positions sit below the notch. */
@@ -119,7 +126,7 @@ type TileSprite = Phaser.GameObjects.Image & { tileId: number };
 function takeZoneRect(): Rect {
   const [x, y] = SEAT[3].discard;
   if (LANDSCAPE) return { x: x - 36, y: MID_Y + 12, w: 56, h: RACK_Y - 14 - (MID_Y + 12) };
-  return { x: x - 34, y: y - 15, w: 60, h: RACK_Y - 3 - (y - 15) };
+  return { x: x - 20, y: y - 26, w: 62, h: RACK_Y - 3 - (y - 26) };
 }
 
 export class GameScene extends Phaser.Scene {
@@ -203,7 +210,8 @@ export class GameScene extends Phaser.Scene {
       const R = GAME_W - SAFE_RIGHT;
       CX = Math.round((L + R) / 2);
       RACK_X = CX - 142;
-      RACK_Y = GAME_H - 70 - SAFE_BOTTOM;
+      RACK_Y = GAME_H - 4 - RACK_H - SAFE_BOTTOM;
+      BIG = 1.2;
       MID_Y = RACK_Y - 74;
       const top = 64 + TOP;
       TABLES = [
@@ -213,7 +221,7 @@ export class GameScene extends Phaser.Scene {
       ];
       UI = {
         menu: [L + 34, 18 + TOP], round: [L + 70, 18 + TOP], score: [R - 6, 18 + TOP],
-        sort: [RACK_X - 50, RACK_Y + 16, 88], pairs: [RACK_X - 50, RACK_Y + 50, 88], open: [RACK_X + 334, RACK_Y + 16, 88],
+        sort: [RACK_X - 50, RACK_Y + 20, 88], pairs: [RACK_X - 50, RACK_Y + 57, 88], open: [RACK_X + 334, RACK_Y + 20, 88],
         status: [CX, RACK_Y - 9], timer: [CX, MID_Y + 44], me: [CX, RACK_Y + 20],
         mat: [CX - 82, MID_Y - 56, 164, 112],
         goPairs: [CX, MID_Y - 76, 112],
@@ -221,22 +229,25 @@ export class GameScene extends Phaser.Scene {
     } else {
       CX = 144;
       RACK_X = 2;
-      RACK_Y = 382 + DY;
-      MID_Y = 300 + DY;
+      RACK_Y = 370 + DY;
+      BIG = 1.5;
+      SPREAD = Math.min(84, 56 + Math.round(EXTRA_H / 4));
+      // Halfway between the top player's stacks and yours.
+      MID_Y = Math.round((131 + TOP + RACK_Y - 24) / 2) - 4;
       TABLES = [{ x: 42, y: 132 + TOP, w: 204, h: 108 + EXTRA_H }];
       UI = {
         menu: [32, 18 + TOP], round: [70, 18 + TOP], score: [282, 18 + TOP],
-        sort: [40, 466 + DY, 74], pairs: [118, 466 + DY, 74], open: [220, 466 + DY, 130],
-        status: [144, 498 + DY], timer: [144, 346 + DY], me: [144, 372 + DY],
-        mat: [62, MID_Y - 66, 164, 132],
-        goPairs: [CX, MID_Y - 92, 112],
+        sort: [40, 468 + DY, 74], pairs: [119, 468 + DY, 74], open: [222, 468 + DY, 126],
+        status: [144, 498 + DY], timer: [CX, MID_Y + SPREAD], me: [CX, RACK_Y - 10],
+        mat: [CX - 78, MID_Y - SPREAD - 27, 156, SPREAD * 2 + 63],
+        goPairs: [CX, MID_Y - SPREAD, 80],
       };
     }
-    SLOT_X0 = RACK_X + 6;
-    ROW_Y = [RACK_Y + 6, RACK_Y + 33];
-    PILE_X = CX - 20;
-    INDICATOR_X = CX + 20;
-    SEAT = seats(TOP, DY);
+    SLOT_X0 = RACK_X + 5;
+    ROW_Y = RACK_ROWS.map((y) => RACK_Y + y);
+    PILE_X = CX - 26;
+    INDICATOR_X = CX + 10;
+    SEAT = seats(TOP);
     this.ctl = data.controller ?? new LocalController(data.mode);
     this.resumed = !!data.resume;
     this.slots = data.resume?.slots ?? Array(SLOTS * ROWS).fill(null);
@@ -277,9 +288,9 @@ export class GameScene extends Phaser.Scene {
     const [ox, oy, ow] = UI.open as [number, number, number];
     makeButton(this, sx, sy, sw, tr("Sort"), () => this.autoSort("melds"), true, 2, "action");
     makeButton(this, px, py, pw, tr("Pairs"), () => this.autoSort("pairs"), true, 2, "action");
-    this.openBtn = makeButton(this, ox, oy, ow, "Open 0", () => this.onOpenOrLay(), false, 2, "action");
+    this.openBtn = makeButton(this, ox, oy, ow, "Open 0", () => this.onOpenOrLay(), false, 2, "finish");
     const [gx, gy, gw] = UI.goPairs as [number, number, number];
-    this.pairsBtn = makeButton(this, gx, gy, gw, tr("Go pairs"), () => this.onPairsButton(), false, 2, "action").setVisible(false);
+    this.pairsBtn = makeButton(this, gx, gy, gw, tr("Go pairs"), () => this.onPairsButton(), false, 2, "action").setVisible(false).setDepth(1); // above the mat
     this.status = this.add.image(UI.status[0]!, UI.status[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES);
     this.timerLabel = this.add.image(UI.timer[0]!, UI.timer[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
 
@@ -636,7 +647,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Classic: drop a tile on the pile to go out with it.
-    if (this.classic && Math.abs(cx - PILE_X) < 20 && Math.abs(cy - MID_Y) < 26) {
+    if (this.classic && Math.abs(cx - PILE_X) < 20 && Math.abs(cy - MID_Y) < bigHalf() + 9) {
       if (this.myTurn("discard")) return this.ctl.act({ type: "finish", id });
       this.say(tr("Wait for your turn"), PAL.danger, true);
       return this.layoutRack();
@@ -745,13 +756,14 @@ export class GameScene extends Phaser.Scene {
     let row = 0;
     let col = 0;
     const place = (g: Tile[], gap: boolean) => {
-      if (col + g.length > SLOTS) {
+      if (col > 0 && col + g.length > SLOTS) {
         row++;
         col = 0;
       }
       for (const t of g) {
         if (row >= ROWS) {
-          slots[slots.indexOf(null)] = t.id;
+          // Rack full to the end: use the space left at the end of the top row.
+          slots[Math.max(slots.lastIndexOf(null, SLOTS - 1), slots.indexOf(null))] = t.id;
           continue;
         }
         slots[row * SLOTS + col++] = t.id;
@@ -763,12 +775,9 @@ export class GameScene extends Phaser.Scene {
       if (gap && col > 0) col++;
     };
     for (const g of groups) place(g, true);
-    for (let c = 0; c < 4; c++) {
-      const g = rest.filter((t) => faceOf(t, okey).color === c && !isWild(t, okey));
-      if (g.length) place(g, false);
-    }
-    const wilds = rest.filter((t) => isWild(t, okey));
-    if (wilds.length) place(wilds, false);
+    // Loose tiles run on by color, one at a time so they fill the row; okeys go last.
+    const wild = (t: Tile) => isWild(t, okey);
+    for (const t of [...rest.filter((t) => !wild(t)), ...rest.filter(wild)]) place([t], false);
     this.slots = slots;
     this.layoutRack();
     this.updateOpenButton();
@@ -871,7 +880,7 @@ export class GameScene extends Phaser.Scene {
       if (d === 0) continue;
       const [bx, by] = SEAT[d]!.badge;
       const turn = v.current === p && v.phase !== "roundOver";
-      const badge = add(this.add.image(bx, by, panelTexture(this, BADGE_W, BADGE_H, turn ? "#b0702a" : "#4a3a5a")));
+      const badge = add(this.add.image(bx, by, panelTexture(this, BADGE_W, BADGE_H, turn ? "#b0702a" : PAL.woodShade)));
       if (this.ctl.online) {
         badge.setInteractive({ useHandCursor: true });
         badge.on("pointerup", () => this.openGiftPicker(p));
@@ -898,15 +907,15 @@ export class GameScene extends Phaser.Scene {
       if (count > 1) {
         // Landscape: the bottom row's counts go beside the tile, clear of the status line.
         const beside = LANDSCAPE && y > MID_Y;
-        const lbl = add(makeLabel(this, beside ? x + (x < CX ? 18 : -18) : x, beside ? y : y + 24, `${count}`, PAL.hint, 1));
+        const lbl = add(makeLabel(this, beside ? x + (x < CX ? 18 : -18) : x, beside ? y : y < MID_Y ? y + bigHalf() + 7 : y - bigHalf() - 7, `${count}`, PAL.hint, 1));
         if (beside) lbl.setOrigin(x < CX ? 0 : 1, 0.5);
       }
     }
-    add(makeLabel(this, SEAT[0].discard[0] + 24, SEAT[0].discard[1], tr("Drop"), this.myTurn("discard") ? PAL.gold : PAL.hint, 1).setOrigin(0, 0.5));
+    this.sideLabel(0, tr("Drop"), this.myTurn("discard"));
     // Your turn to draw: both choices glow so it's clear you can take the discard.
     const canTake = this.myTurn("draw") && !!this.takeable();
     this.takeZone.input!.enabled = !!this.takeable() && this.myTurn();
-    add(makeLabel(this, SEAT[3].discard[0] - 24, SEAT[3].discard[1], tr("Take"), canTake ? PAL.gold : PAL.hint, 1).setOrigin(1, 0.5));
+    this.sideLabel(3, tr("Take"), canTake);
     if (this.myTurn("draw")) {
       const spots: [number, number][] = [[PILE_X, MID_Y]];
       if (canTake) spots.push(SEAT[3].discard as unknown as [number, number]);
@@ -917,22 +926,22 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    add(makeLabel(this, PILE_X, MID_Y + 24, `${v.pileCount}`, PAL.white, 1));
+    add(makeLabel(this, PILE_X, MID_Y + bigHalf() + 7, `${v.pileCount}`, PAL.white, 1));
     this.indicatorImg.setTexture(tileKey(v.indicator.color, v.indicator.value, false));
     if (v.canShowIndicator) {
       const glow = add(this.add.rectangle(INDICATOR_X, MID_Y, TILE_W * BIG + 6, TILE_H * BIG + 6).setStrokeStyle(2, 0xf4c542));
       this.tweens.add({ targets: glow, alpha: 0.2, duration: 450, yoyo: true, repeat: -1 });
       glow.once("destroy", () => this.tweens.killTweensOf(glow));
-      add(makeLabel(this, INDICATOR_X, MID_Y + 24, tr("Tap: show"), PAL.gold, 1));
+      add(makeLabel(this, INDICATOR_X, MID_Y + bigHalf() + 7, tr("Tap: show"), PAL.gold, 1));
     }
     // The okey itself, right of the indicator, so nobody has to work it out.
-    const okeyX = INDICATOR_X + 34;
+    const okeyX = INDICATOR_X + OKEY_DX;
     this.okeyHint = [];
     const hint = (o: Phaser.GameObjects.Image) => this.okeyHint.push(add(o));
     hint(this.add.image(okeyX, MID_Y, tileKey(v.okey.color, v.okey.value, false)).setScale(tileScale()));
-    hint(this.add.image(okeyX + 6, MID_Y - 9, "okey-mark"));
-    hint(makeLabel(this, okeyX, MID_Y + 16, tr("Okey"), PAL.gold, 1));
-    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - 24, tr("Finish"), PAL.hint, 1));
+    hint(this.add.image(okeyX + TILE_W / 2 - 2, MID_Y - TILE_H / 2 + 2, "okey-mark"));
+    hint(makeLabel(this, okeyX, MID_Y + TILE_H / 2 + 6, tr("Okey"), PAL.gold, 1));
+    if (this.classic) add(makeLabel(this, PILE_X, MID_Y - bigHalf() - 7, tr("Finish"), PAL.hint, 1));
 
     this.meldBounds = [];
     let area = 0;
@@ -971,6 +980,14 @@ export class GameScene extends Phaser.Scene {
     }
     this.layoutRack();
     this.updateOpenButton();
+  }
+
+  /** "Drop" or "Take" beside a bottom discard: under it in portrait, on its outer side in landscape. */
+  private sideLabel(seat: 0 | 3, text: string, lit: boolean) {
+    const [x, y] = SEAT[seat].discard;
+    const lbl = makeLabel(this, x, y + bigHalf() + 8, text, lit ? PAL.gold : PAL.hint, 1);
+    if (LANDSCAPE) lbl.setPosition(x + (seat === 0 ? 24 : -24), y).setOrigin(seat === 0 ? 0 : 1, 0.5);
+    this.dynamic.push(lbl);
   }
 
   /** Which seat stack i belongs to, and where it sits. */
@@ -1504,7 +1521,7 @@ export class GameScene extends Phaser.Scene {
       g.push(icon);
       g.push(makeLabel(this, x, cy + 12, tr(gift.name), PAL.white).setDepth(D + 2));
       g.push(this.add.image(x - 12, cy + 28, "coin").setScale(2).setDepth(D + 2));
-      g.push(makeLabel(this, x + 6, cy + 28, `${gift.price}`, afford ? PAL.gold : PAL.btnOffText).setDepth(D + 2));
+      g.push(makeLabel(this, x + 6, cy + 28, `${gift.price}`, afford ? PAL.gold : "#c9b09a").setDepth(D + 2));
       icon.setInteractive({
         hitArea: new Phaser.Geom.Rectangle(-4, -4, 20, 28),
         hitAreaCallback: Phaser.Geom.Rectangle.Contains,
@@ -1573,7 +1590,11 @@ export class GameScene extends Phaser.Scene {
     const D = 200;
     g.push(this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x1b1424, 0.55).setDepth(D).setInteractive());
     const tall = this.classic && !!v.finish;
-    g.push(this.add.image(144, tall ? 253 : 236, panelTexture(this, 272, tall ? 254 : 220)).setDepth(D + 1));
+    // A board like your rack; the winning hand stands on its shelf.
+    const H = tall ? 262 : 220;
+    const midY = tall ? 253 : 236;
+    const SHELF = 204;
+    g.push(this.add.image(144, midY, boardKey(this, 276, H, tall ? [SHELF - (midY - H / 2)] : [])).setDepth(D + 1));
     const title = v.winner < 0 ? tr("Pile empty") : v.winner === v.seat ? tr("You win!") : tr("{0} wins", short(v.names[v.winner]!));
     g.push(makeLabel(this, 144, 150, title, PAL.gold, 3).setDepth(D + 2));
     // Classic: show how the winner went out, with their hand.
@@ -1581,27 +1602,30 @@ export class GameScene extends Phaser.Scene {
     const dy = f ? 34 : 0;
     if (f) {
       const how = f.pairs && f.okey ? tr("Pairs + okey ×4") : f.pairs ? tr("Seven pairs ×2") : f.okey ? tr("Okey finish ×2") : tr("Hand complete");
-      g.push(makeLabel(this, 144, 172, how, PAL.ivory).setDepth(D + 2));
+      g.push(makeLabel(this, 144, 171, how, PAL.ivory).setDepth(D + 2));
       const gap = 4;
       const w = f.groups.reduce((s, gr) => s + gr.length * MINI_W, 0) + gap * (f.groups.length - 1);
-      const k = Math.min(1, 256 / w);
+      const k = Math.min(1.2, 256 / w);
+      const top = SHELF - MINI_H * k;
       let x = 144 - (w * k) / 2;
       for (const gr of f.groups) {
         for (const t of gr) {
-          g.push(this.add.image(x, 182, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(k * tileScale()).setDepth(D + 2));
+          g.push(this.add.image(x, top, tileKey(t.color, t.value, t.falseJoker, true)).setOrigin(0).setScale(k * tileScale()).setDepth(D + 2));
           // Star the okeys, or a red 8 standing in for a 12 looks like a mistake.
-          if (isWild(t, v.okey)) g.push(this.add.image(x + (MINI_W * k) / 2, 181, "okey-mark").setDepth(D + 3));
+          if (isWild(t, v.okey)) g.push(this.add.image(x + (MINI_W * k) / 2, top - 1, "okey-mark").setDepth(D + 3));
           x += MINI_W * k;
         }
         x += gap * k;
       }
     }
-    const cols = [28, 168, 250];
-    g.push(makeLabel(this, cols[0]!, 180 + dy, tr("Player"), PAL.hint).setOrigin(0, 0.5).setDepth(D + 2));
-    g.push(makeLabel(this, cols[1]!, 180 + dy, tr("Round"), PAL.hint).setDepth(D + 2));
-    g.push(makeLabel(this, cols[2]!, 180 + dy, tr("Total"), PAL.hint).setDepth(D + 2));
+    g.push(recess(this, 144, 227 + dy, 264, 106).setDepth(D + 1));
+    g.push(this.add.rectangle(144, 205 + dy + v.seat * 20, 264, 20, 0xf2c14e, 0.18).setDepth(D + 1));
+    const cols = [22, 172, 244];
+    g.push(makeLabel(this, cols[0]!, 185 + dy, tr("Player"), PAL.hint).setOrigin(0, 0.5).setDepth(D + 2));
+    g.push(makeLabel(this, cols[1]!, 185 + dy, tr("Round"), PAL.hint).setDepth(D + 2));
+    g.push(makeLabel(this, cols[2]!, 185 + dy, tr("Total"), PAL.hint).setDepth(D + 2));
     for (let p = 0; p < PLAYERS; p++) {
-      const y = 202 + dy + p * 20;
+      const y = 205 + dy + p * 20;
       const col = p === v.seat ? PAL.gold : PAL.white;
       g.push(makeLabel(this, cols[0]!, y, short(v.names[p]!), col).setOrigin(0, 0.5).setDepth(D + 2));
       g.push(makeLabel(this, cols[1]!, y, `${scores[p]}`, col).setDepth(D + 2));
@@ -1618,16 +1642,16 @@ export class GameScene extends Phaser.Scene {
       note = v.gameOver ? result : tr("Game ends at 0 points");
       if (v.gameOver) next = tr("New game");
     }
-    g.push(makeLabel(this, 144, 290 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
+    g.push(makeLabel(this, 144, 291 + dy, note, v.gameOver ? PAL.gold : PAL.hint).setDepth(D + 2));
     // Laid out for portrait; in landscape the panel moves to the middle of the screen.
     const ox = CX - 144;
-    const oy = LANDSCAPE ? Math.round(GAME_H / 2) - (tall ? 253 : 236) : 0;
+    const oy = LANDSCAPE ? Math.round(GAME_H / 2) - midY : TOP + Math.round(EXTRA_H / 2);
     for (const o of g.slice(1)) {
       const t = o as unknown as Phaser.GameObjects.Components.Transform;
       t.x += ox;
       t.y += oy;
     }
-    g.push(makeButton(this, 144 + ox, 320 + dy + oy, 160, next, () => this.ctl.nextRound(), true, 2, "red").setDepth(D + 2));
+    g.push(makeButton(this, 144 + ox, 319 + dy + oy, 160, next, () => this.ctl.nextRound(), true, 2, "red").setDepth(D + 2));
   }
 }
 

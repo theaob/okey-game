@@ -6,7 +6,7 @@ import { GAME_W, TEXT_RES, tileKey } from "./textures";
 /** Full game name. The Android launcher label stays a short "Okey" (strings.xml). */
 export const GAME_NAME = "The AoB's Okey";
 
-const TILE_SCALE = 3;
+const TILE_SCALE = 2.4;
 /** The fan: four sevens around the joker, like the app icon's hand. */
 const HAND: [number, number, boolean][] = [[0, 7, false], [1, 7, false], [0, 0, true], [2, 7, false], [3, 7, false]];
 const FAN_DEG = 10;
@@ -17,7 +17,7 @@ const FAN_R = 210;
  * over to the joker, then the "The AoB's Okey" wordmark pops in under it. The wordmark
  * is crisp DOM text (the UI font), cel-shaded with CSS, so it stays readable at any size.
  */
-export function drawLogo(scene: Phaser.Scene, cx: number, tilesY: number, wordY: number) {
+export function drawLogo(scene: Phaser.Scene, cx: number, tilesY: number, wordY = tilesY + 80) {
   injectCss();
   const tiles = drawTileFan(scene, cx, tilesY);
   const word = drawWordmark(scene, cx, wordY);
@@ -252,7 +252,7 @@ function drawWordmark(scene: Phaser.Scene, x: number, y: number): HTMLElement {
   rw.appendChild(ribbon);
   el.append(rw, word);
 
-  // Positioned in game coordinates like htmlText; 1em = 1 game pixel inside.
+  // Positioned in game coordinates; 1em = 1 game pixel inside.
   let alive = true;
   const place = () => {
     if (!alive) return;

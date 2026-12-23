@@ -10,8 +10,25 @@ const HIT_PAD_Y = 6;
 
 export type Button = Phaser.GameObjects.Image & { setLabel: (l: string, en?: boolean) => void };
 
+/** Makes a hi-res w x h image act as a button: it dips while pressed, and taps count while isOn(). */
+export function pressable(img: Phaser.GameObjects.Image, w: number, h: number, padY: number, isOn: () => boolean, onTap: () => void) {
+  const R = TEXT_RES; // the hit area is in texture pixels
+  const y = img.y;
+  img.setInteractive({
+    hitArea: new Phaser.Geom.Rectangle(-HIT_PAD_X * R, -padY * R, (w + HIT_PAD_X * 2) * R, (h + padY * 2) * R),
+    hitAreaCallback: Phaser.Geom.Rectangle.Contains,
+    useHandCursor: true,
+  });
+  img.on("pointerdown", () => isOn() && img.setY(y + 1));
+  img.on("pointerout", () => img.setY(y));
+  img.on("pointerup", () => {
+    img.setY(y);
+    if (isOn()) onTap();
+  });
+}
+
 /**
- * A button drawn as an okey tile (or, with tone "action", the orange in-game block).
+ * A button drawn as an okey tile (or, with tones "action", "finish" and "wood", a colored block).
  * Returns the image; onTap fires when enabled.
  */
 export function makeButton(
@@ -22,18 +39,7 @@ export function makeButton(
   // The texture has a drop shadow on the right and bottom: keep the face centred on (x, y).
   img.setOrigin(w / 2 / (w + BUTTON_SHADOW), BUTTON_H / 2 / (BUTTON_H + BUTTON_SHADOW));
   let isOn = enabled;
-  const R = TEXT_RES; // the hit area is in texture pixels
-  img.setInteractive({
-    hitArea: new Phaser.Geom.Rectangle(-HIT_PAD_X * R, -HIT_PAD_Y * R, (w + HIT_PAD_X * 2) * R, (BUTTON_H + HIT_PAD_Y * 2) * R),
-    hitAreaCallback: Phaser.Geom.Rectangle.Contains,
-    useHandCursor: true,
-  });
-  img.on("pointerdown", () => isOn && img.setY(y + 1));
-  img.on("pointerout", () => img.setY(y));
-  img.on("pointerup", () => {
-    img.setY(y);
-    if (isOn) onTap();
-  });
+  pressable(img, w, BUTTON_H, HIT_PAD_Y, () => isOn, onTap);
   img.setLabel = (l: string, en = true) => {
     isOn = en;
     img.setTexture(buttonTexture(scene, l, w, en, scale, tone));

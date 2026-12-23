@@ -4,18 +4,20 @@ import { type GameMode, PLAYABLE_MODES } from "../core/match";
 import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
-import { GAME_W, tableKey, tileKey, useTileSkin } from "./textures";
-import { type HtmlButton, type HtmlText, htmlButton, htmlText } from "./html";
+import { GAME_W, panelTexture, tableKey, useTileSkin } from "./textures";
 import { endPausedGame, hasPausedGame, takePausedGame } from "./session";
 import { onBack, putAway } from "./back";
 import { t, tMsg } from "./i18n";
-import { type ButtonTone, centerOnTallScreens, topY, fitCamera } from "./ui";
+import { LEDGE, type TileFace, board, bottomY, coinCount, grow, makeTile, toast } from "./shelf";
+import { type Button, centerOnTallScreens, fitCamera, makeLabel, topY } from "./ui";
+
+/** Tiles on the rack start this far in from the screen edge, with this much between them. */
+const EDGE = 12;
+const GAP = 6;
 
 export class MenuScene extends Phaser.Scene {
   private header: { destroy(): void }[] = [];
-  private msg: HtmlText | null = null;
-  private daily!: HtmlButton;
-  private msgY = 440;
+  private daily!: Button;
 
   constructor() {
     super("menu");
@@ -26,50 +28,67 @@ export class MenuScene extends Phaser.Scene {
     account.connect();
     useTileSkin(this, account.profile.equipped.tile);
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
-    drawLogo(this, GAME_W / 2, 74, 154);
-    // One button per playable mode; with only classic it is a plain t("Play vs bots").
-    const label = (m: string) => (PLAYABLE_MODES.length === 1 ? t("Play vs bots") : m === "classic" ? t("Classic vs bots") : t("Okey 101 vs bots"));
-    // A game left for the menu, or an online one the app was closed on, comes first; everything below moves down to make room.
+
+    // A game left for the menu, or an online one the app was closed on, gets a shelf of its own on top.
     const rejoin = hasPausedGame() ? null : account.seat;
-    const paused = hasPausedGame() || rejoin ? 40 : 0;
-    htmlText(this, GAME_W / 2, 216, paused ? t("Your unfinished game") : t("Single player"), { size: 10, color: PAL.hint });
-    if (rejoin) this.button(GAME_W / 2, 240, 220, t("Rejoin online game"), "red", () => this.scene.start("lobby", { rejoin }));
-    else if (paused) {
-      this.button(GAME_W / 2, 240, 220, t("Continue game"), "red", () => {
+    const unfinished = hasPausedGame() || !!rejoin;
+    const bigH = 112 + grow(0.2, 26);
+    const smallH = 74 + grow(0.12, 14);
+    const topH = unfinished ? 52 : 0;
+    // Shelves, measured from the top of the board.
+    const s0 = unfinished ? 8 + topH : 0;
+    const s1 = s0 + (unfinished ? LEDGE : 0) + 9 + bigH;
+    const s2 = s1 + LEDGE + 9 + smallH;
+    const h = s2 + LEDGE + 8;
+    const top = bottomY() - h;
+
+    // The logo sits midway between the header and the rack.
+    drawLogo(this, GAME_W / 2, Math.round((topY(30) + top) / 2) - 36);
+
+    board(this, top, h, unfinished ? [s0, s1, s2] : [s1, s2]);
+    if (unfinished) {
+      const face: TileFace = { icon: "play", label: rejoin ? t("Rejoin online game") : t("Continue game"), sub: t("Your unfinished game"), tone: "red", wide: true };
+      makeTile(this, EDGE, top + s0 - topH, GAME_W - EDGE * 2, topH, face, () => {
+        if (rejoin) return this.scene.start("lobby", { rejoin });
         const p = takePausedGame();
         if (p) this.scene.start("game", { controller: p.controller, resume: p.resume });
         // The online game closed while we were here.
         else this.scene.restart();
       });
     }
-    PLAYABLE_MODES.forEach((mode, i) => this.button(GAME_W / 2, 240 + paused + i * 40, 220, label(mode), paused ? "black" : "red", () => this.newGame(mode)));
-    const dy = (PLAYABLE_MODES.length - 2) * 40 + paused;
-    this.msgY = 480 + dy;
-    htmlText(this, GAME_W / 2, 320 + dy, t("Multiplayer"), { size: 10, color: PAL.hint });
-    this.button(GAME_W / 2, 344 + dy, 220, t("Play online"), "blue", () => (endPausedGame(), this.scene.start("lobby")));
-    this.button(GAME_W / 2 - 56, 400 + dy, 106, t("Shop"), "black", () => this.scene.start("shop"));
-    this.daily = htmlButton(this, GAME_W / 2 + 56, 400 + dy, 106, ...this.dailyArgs());
-    this.button(GAME_W / 2, 440 + dy, 220, t("Settings"), "black", () => this.scene.start("settings"));
-    htmlText(this, GAME_W / 2, 496, `v${__APP_VERSION__}`, { size: 8, color: PAL.hint, weight: 700, shadow: false });
+    // One tile per playable mode; with only classic it is a plain "Play vs bots".
+    const label = (m: string) => (PLAYABLE_MODES.length === 1 ? t("Play vs bots") : m === "classic" ? t("Classic vs bots") : t("Okey 101 vs bots"));
+    this.shelf(top + s1, bigH, [
+      ...PLAYABLE_MODES.map((mode): [TileFace, () => void] => [
+        { icon: "bot", label: label(mode), sub: PLAYABLE_MODES.length === 1 ? t("Classic okey") : undefined, tone: unfinished ? "black" : "red" },
+        () => this.newGame(mode),
+      ]),
+      [{ icon: "people", label: t("Play online"), sub: t("Friends or anyone"), tone: "blue" }, () => (endPausedGame(), this.scene.start("lobby"))],
+    ]);
+    const [dailyText, ready] = account.dailyLabel(t("Daily +50"));
+    this.daily = this.shelf(top + s2, smallH, [
+      [{ icon: "shop", label: t("Shop") }, () => this.scene.start("shop")],
+      [{ icon: "gift", label: dailyText, enabled: ready, tone: "red" }, () => account.daily()],
+      [{ icon: "gear", label: t("Settings") }, () => this.scene.start("settings")],
+    ])[1]!;
 
+    this.header = [];
     this.drawHeader();
-    const offChange = account.onChange(() => this.drawHeader());
+    const off = [
+      account.onChange(() => this.drawHeader()),
+      account.onSeat(() => !hasPausedGame() && account.seat !== rejoin && this.scene.restart()),
+      account.onNotice((m) => toast(this, m, PAL.gold)),
+      account.onError((m) => toast(this, tMsg(m), PAL.danger)),
+    ];
     account.refresh();
-    const offSeat = account.onSeat(() => !hasPausedGame() && account.seat !== rejoin && this.scene.restart());
     onBack(this, putAway);
-    const offNotice = account.onNotice((m) => this.say(m, PAL.gold));
-    const offErr = account.onError((m) => this.say(tMsg(m), PAL.danger));
-    this.events.once("shutdown", () => {
-      offChange();
-      offNotice();
-      offSeat();
-      offErr();
-    });
+    this.events.once("shutdown", () => off.forEach((fn) => fn()));
   }
 
-  private dailyArgs(): [string, () => void, boolean] {
-    const [label, ready] = account.dailyLabel(t("Daily +50"));
-    return [label, () => account.daily(), ready];
+  /** Tiles side by side on a shelf, sharing its width equally. */
+  private shelf(y: number, h: number, tiles: [TileFace, () => void][]): Button[] {
+    const w = Math.floor((GAME_W - EDGE * 2 - GAP * (tiles.length - 1)) / tiles.length);
+    return tiles.map(([face, onTap], i) => makeTile(this, EDGE + i * (w + GAP), y - h, w, h, face, onTap));
   }
 
   private drawHeader() {
@@ -79,30 +98,19 @@ export class MenuScene extends Phaser.Scene {
     const lv = levelFor(p.xp);
     const into = p.xp - xpForLevel(lv);
     const need = xpForLevel(lv + 1) - xpForLevel(lv);
-    const add = <T extends { destroy(): void }>(o: T) => (this.header.push(o), o);
-    this.header = [];
-    add(htmlText(this, 8, topY(12), t("Lv {0}", lv), { size: 12, color: PAL.gold, weight: 900, originX: 0 }));
-    add(this.add.rectangle(44, topY(12), 60, 5, 0x1b1424).setOrigin(0, 0.5));
-    add(this.add.rectangle(45, topY(12), Math.max(1, (58 * into) / need), 3, 0x4592ad).setOrigin(0, 0.5));
-    add(this.add.image(GAME_W - 58, topY(12), "coin").setScale(2));
-    add(htmlText(this, GAME_W - 46, topY(12), `${p.coins}`, { size: 12, color: PAL.gold, weight: 900, originX: 0 }));
-    add(htmlText(this, 8, topY(28), account.online ? t("Online") : t("Offline"), {
-      size: 8, color: account.online ? PAL.white : PAL.hint, weight: 700, originX: 0,
-    }));
+    const y = topY(18);
+    this.header = [
+      this.add.image(31, y, panelTexture(this, 50, 24)),
+      makeLabel(this, 31, y - 1, t("Lv {0}", lv), PAL.white),
+      this.add.rectangle(61, y - 4, 64, 8, 0x1b1424).setOrigin(0, 0.5),
+      this.add.rectangle(62, y - 4, Math.max(1, (62 * into) / need), 6, 0xf2c14e).setOrigin(0, 0.5),
+      makeLabel(this, 60, y + 7, account.online ? t("Online") : t("Offline"), account.online ? PAL.white : PAL.hint, 1).setOrigin(0, 0.5),
+      ...coinCount(this, p.coins),
+    ];
   }
 
   private newGame(mode: GameMode) {
     endPausedGame();
     this.scene.start("game", { mode });
-  }
-
-  private button(x: number, y: number, w: number, label: string, tone: ButtonTone, onTap: () => void) {
-    htmlButton(this, x, y, w, label, onTap, true, tone);
-  }
-
-  private say(s: string, color: string) {
-    this.msg?.destroy();
-    this.msg = htmlText(this, GAME_W / 2, this.msgY, s, { size: 10, color });
-    this.time.delayedCall(2500, () => this.msg?.destroy());
   }
 }
