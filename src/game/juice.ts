@@ -273,6 +273,20 @@ export function burst(scene: Phaser.Scene, x: number, y: number, colors: number[
 }
 
 /** A ring that expands and fades: a shockwave under big moments. */
+/** Smoke curling up from a mouthpiece at (x, y). See-through, so the table stays readable. */
+export function smoke(scene: Phaser.Scene, x: number, y: number, size = 1, delay = 0) {
+  for (let i = 0; i < 10; i++) {
+    const s = scene.add.image(x, y, "smoke").setScale(0.6 * size).setAlpha(0).setDepth(120).setFlipX(i % 2 === 1);
+    const drift = Phaser.Math.Between(-20, 12) * size;
+    const at = delay + i * 90;
+    scene.tweens.add({ targets: s, alpha: { from: 0.55, to: 0 }, duration: 2100, delay: at, ease: "Sine.in" });
+    scene.tweens.add({
+      targets: s, x: x + drift, y: y - Phaser.Math.Between(38, 66) * size, scale: Phaser.Math.FloatBetween(1.8, 2.8) * size,
+      duration: 2100, delay: at, ease: "Sine.out", onComplete: () => s.destroy(),
+    });
+  }
+}
+
 export function ring(scene: Phaser.Scene, x: number, y: number, color: number, r = 18) {
   const c = scene.add.circle(x, y, r).setStrokeStyle(2, color).setDepth(389).setScale(0.3);
   scene.tweens.add({ targets: c, scale: 1.4, alpha: 0, duration: 420, ease: "Cubic.out", onComplete: () => c.destroy() });

@@ -126,6 +126,13 @@ export const sfx = {
     tone(1400, 0.03, { type: "square", vol: 0.05, slide: 0.7 });
     hiss(0.02, { freq: 3500, q: 2, vol: 0.12 });
   },
+  /** Water bubbling in a hookah, then a breath out. Softer when it's someone else's. */
+  bubble(mine = true) {
+    const k = mine ? 1 : 0.45;
+    for (let i = 0; i < 9; i++)
+      tone(170 + Math.random() * 130, 0.07, { type: "sine", vol: 0.2 * k, at: i * 0.075 + Math.random() * 0.03, slide: 1.7 });
+    hiss(0.2, { freq: 1100, q: 0.7, vol: 0.09 * k, at: 0.85, sweep: 0.6 });
+  },
   /** You win the round. */
   win() {
     const seq = [0, 4, 7, 12, 16, 19, 24];
