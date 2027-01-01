@@ -12,6 +12,8 @@ export interface TableView {
   connected: boolean[];
   /** Equipped rack skin id per seat, so everyone sees each other's rack style. */
   rackSkins: string[];
+  /** Puffs left on each seat's gifted hookah; 0 for no hookah. */
+  hookahs: number[];
   roundNo: number;
   dealer: number;
   totals: number[];
@@ -62,6 +64,8 @@ export interface SeatInfo {
   connected: boolean[];
   /** Rack skin per seat; classic wood when left out. */
   rackSkins?: string[];
+  /** Puffs left per seat; none when left out. */
+  hookahs?: number[];
 }
 
 export interface MatchInfo {
@@ -85,6 +89,7 @@ export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: Sea
     bots: [...seats.bots],
     connected: [...seats.connected],
     rackSkins: seats.names.map((_, i) => seats.rackSkins?.[i] ?? "rack.classic"),
+    hookahs: seats.names.map((_, i) => seats.hookahs?.[i] ?? 0),
     ...clone(match),
     indicator: clone(r.indicator),
     okey: clone(r.okey),

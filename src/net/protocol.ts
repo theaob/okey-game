@@ -30,6 +30,8 @@ export type ClientMsg =
   | { t: "solo"; won: boolean }
   | { t: "iap"; product: string; token: string }
   | { t: "gift"; to: number; gift: string }
+  /** Smoke the hookah someone gave you. */
+  | { t: "puff" }
   | { t: "report"; seat: number };
 
 export type ServerMsg =
@@ -41,6 +43,8 @@ export type ServerMsg =
   | { t: "left" }
   | { t: "profile"; profile: Profile }
   | { t: "gift"; from: number; to: number; gift: string }
+  /** A player smoked their hookah; left = puffs still in it. */
+  | { t: "puff"; from: number; left: number }
   /** Sent with a requested profile: the running game that still has this player's seat, if any. */
   | { t: "seat"; code: string | null }
   /**
@@ -68,6 +72,8 @@ export const NEXT_ROUND_MS = 15_000;
 export const DEAL_MS = 2_000;
 /** Server-side slack for clients whose clocks or animations run a little early. */
 export const DEAL_GRACE_MS = 300;
+/** One hookah puff per player at most this often. */
+export const PUFF_MS = 4_000;
 export const ROOM_CODE_LEN = 4;
 /** A quick match table waits this long for other players, then bots fill the empty seats. */
 export const QUICK_WAIT_MS = 20_000;

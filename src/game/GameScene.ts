@@ -11,10 +11,10 @@ import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, HOOKAH_H, HOOKAH_W, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { boardKey, recess } from "./shelf";
-import { TileJuice, burst, popIn, popText, ring, shake, squash } from "./juice";
+import { TileJuice, burst, popIn, popText, ring, shake, smoke, squash } from "./juice";
 import { sfx } from "./sfx";
 import { onBack } from "./back";
 import { t as tr, tMsg } from "./i18n";
@@ -44,6 +44,8 @@ let UI = {
   status: [144, 498], timer: [144, 346], me: [144, 372],
   mat: [66, 234, 156, 132],
   goPairs: [144, 210, 80],
+  /** Where a hookah someone gives you stands. */
+  hookah: [262, 342],
 };
 
 /**
@@ -225,6 +227,7 @@ export class GameScene extends Phaser.Scene {
         status: [CX, RACK_Y - 9], timer: [CX, MID_Y + 44], me: [CX, RACK_Y + 20],
         mat: [CX - 82, MID_Y - 56, 164, 112],
         goPairs: [CX, MID_Y - 76, 112],
+        hookah: [CX + 134, RACK_Y - 28],
       };
     } else {
       CX = 144;
@@ -241,6 +244,7 @@ export class GameScene extends Phaser.Scene {
         status: [144, 498 + DY], timer: [CX, MID_Y + SPREAD], me: [CX, RACK_Y - 10],
         mat: [CX - 78, MID_Y - SPREAD - 27, 156, SPREAD * 2 + 63],
         goPairs: [CX, MID_Y - SPREAD, 80],
+        hookah: [262, RACK_Y - 28],
       };
     }
     SLOT_X0 = RACK_X + 5;
@@ -270,6 +274,9 @@ export class GameScene extends Phaser.Scene {
     this.sheet = [];
     this.sheetKind = null;
     this.picker = [];
+    this.hookahs.clear();
+    this.hookahFlying.clear();
+    this.puffsLeft = null;
     this.thrown = null;
     // The scene object is reused, so a new game must not see the last one's table.
     this.v = undefined as unknown as TableView;
@@ -385,6 +392,7 @@ export class GameScene extends Phaser.Scene {
     this.events.once("shutdown", () => this.game.events.off("relayout", relayout));
     if (this.ctl instanceof OnlineController) {
       this.ctl.onGift = (from, to, gift) => this.playGift(from, to, gift);
+      this.ctl.onPuff = (from) => this.onPuff(from);
       this.ctl.onReported = (seat) => {
         this.reportedNames.add(this.v.names[seat]!);
         this.say(tr("Reported. Thanks for telling us"), PAL.gold, true);
@@ -978,6 +986,7 @@ export class GameScene extends Phaser.Scene {
       else msg = tr("Drag a tile to drop it");
       this.say(msg, v.current === v.seat ? PAL.gold : PAL.ivory);
     }
+    this.syncHookahs();
     this.layoutRack();
     this.updateOpenButton();
   }
@@ -1514,16 +1523,20 @@ export class GameScene extends Phaser.Scene {
     // Taller than the gifts need: the bottom row holds Report and Hide for the player's nickname.
     g.push(this.add.image(cx, cy + 20, panelTexture(this, 264, 176)).setDepth(D + 1).setInteractive());
     g.push(makeLabel(this, cx, cy - 50, tr("Gift to {0}", short(this.v.names[to]!)), PAL.gold).setDepth(D + 2));
+    const GAP = 256 / GIFTS.length;
     GIFTS.forEach((gift, i) => {
-      const x = cx - 96 + i * 64;
+      const x = cx + (i - (GIFTS.length - 1) / 2) * GAP;
       const afford = account.profile.coins >= gift.price;
-      const icon = this.add.image(x, cy - 16, `gift:${gift.id}`).setScale(3).setDepth(D + 2).setAlpha(afford ? 1 : 0.4);
+      const icon = this.add.image(x, cy - 16, `gift:${gift.id}`).setDepth(D + 2).setAlpha(afford ? 1 : 0.4);
+      // Every gift is as tall as the others, whatever its texture size.
+      const k = 36 / icon.height;
+      icon.setScale(k);
       g.push(icon);
       g.push(makeLabel(this, x, cy + 12, tr(gift.name), PAL.white).setDepth(D + 2));
       g.push(this.add.image(x - 12, cy + 28, "coin").setScale(2).setDepth(D + 2));
       g.push(makeLabel(this, x + 6, cy + 28, `${gift.price}`, afford ? PAL.gold : "#c9b09a").setDepth(D + 2));
       icon.setInteractive({
-        hitArea: new Phaser.Geom.Rectangle(-4, -4, 20, 28),
+        hitArea: new Phaser.Geom.Rectangle((icon.width - GAP / k) / 2, -12 / k, GAP / k, 84 / k),
         hitAreaCallback: Phaser.Geom.Rectangle.Contains,
         useHandCursor: true,
       }).on("pointerup", () => {
@@ -1561,8 +1574,10 @@ export class GameScene extends Phaser.Scene {
 
   private playGift(from: number, to: number, giftId: string) {
     const [x1, y1] = this.seatPoint(from);
-    const [x2, y2] = this.seatPoint(to);
-    const s = this.add.image(x1, y1, `gift:${giftId}`).setScale(2).setDepth(180);
+    const hookah = giftId === "hookah";
+    if (hookah) this.hookahFlying.add(to);
+    const [x2, y2] = hookah ? this.hookahSpot(to) : this.seatPoint(to);
+    const s = this.add.image(x1, y1, `gift:${giftId}`).setScale(hookah ? this.hookahScale(to) : 2).setDepth(180);
     const name = GIFTS.find((g) => g.id === giftId)?.name ?? "";
     this.tweens.addCounter({
       from: 0,
@@ -1574,11 +1589,78 @@ export class GameScene extends Phaser.Scene {
         s.setPosition(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k - Math.sin(k * Math.PI) * 60);
       },
       onComplete: () => {
-        this.tweens.add({ targets: s, scale: 4, alpha: 0, duration: 500, delay: 900, onComplete: () => s.destroy() });
+        if (hookah) {
+          s.destroy();
+          this.hookahFlying.delete(to);
+          this.syncHookahs();
+          if (this.rel(to) === 0) this.say(tr("Tap your hookah to smoke"), PAL.gold, true);
+        } else this.tweens.add({ targets: s, scale: 4, alpha: 0, duration: 500, delay: 900, onComplete: () => s.destroy() });
         const lbl = makeLabel(this, Phaser.Math.Clamp(x2, 70, GAME_W - 70), y2 - 30, `${short(this.v.names[from]!)}: ${tr(name)}`, PAL.gold).setDepth(181);
         this.tweens.add({ targets: lbl, y: y2 - 34, alpha: 0, duration: 1800, delay: 600, onComplete: () => lbl.destroy() });
       },
     });
+  }
+
+  // ---------- hookahs ----------
+
+  /** Hookahs standing at the table, by seat. */
+  private hookahs = new Map<number, Phaser.GameObjects.Image>();
+  /** Seats whose hookah is still flying over to them. */
+  private hookahFlying = new Set<number>();
+  /** Puffs left on yours. */
+  private puffsLeft: Phaser.GameObjects.Image | null = null;
+
+  private hookahScale(p: number) {
+    return this.rel(p) === 0 ? 2 : 1;
+  }
+
+  /** Beside your rack, or by another player's badge: beside the top one, clear of their rack, and below the others. */
+  private hookahSpot(p: number): [number, number] {
+    const d = this.rel(p);
+    if (d === 0) return [UI.hookah[0]!, UI.hookah[1]!];
+    const [x, y] = SEAT[d]!.badge;
+    return d === 2 ? [x + (LANDSCAPE ? -1 : 1) * (BADGE_W / 2 + 14), y] : [x, y + BADGE_H / 2 + 14];
+  }
+
+  /** Stand a hookah by everyone who has one, and clear away the finished ones. */
+  private syncHookahs() {
+    for (let p = 0; p < PLAYERS; p++) {
+      const left = this.v.hookahs?.[p] ?? 0;
+      const img = this.hookahs.get(p);
+      if (left > 0 && !img && !this.hookahFlying.has(p)) {
+        const mine = this.rel(p) === 0;
+        const h = this.add.image(...this.hookahSpot(p), "gift:hookah").setScale(this.hookahScale(p)).setDepth(mine ? 1 : 8);
+        this.hookahs.set(p, h);
+        if (mine) {
+          h.setInteractive({ useHandCursor: true, hitArea: new Phaser.Geom.Rectangle(-3, -3, HOOKAH_W + 6, HOOKAH_H + 6), hitAreaCallback: Phaser.Geom.Rectangle.Contains });
+          h.on("pointerdown", () => (this.ctl as OnlineController).puff());
+        }
+      } else if (left === 0 && img) {
+        this.hookahs.delete(p);
+        img.disableInteractive();
+        // Let the last puff finish first.
+        this.tweens.add({ targets: img, alpha: 0, duration: 400, delay: 1800, onComplete: () => img.destroy() });
+      }
+    }
+    this.puffsLeft?.destroy();
+    this.puffsLeft = null;
+    if (!this.hookahs.has(this.v.seat)) return;
+    const [x, y] = this.hookahSpot(this.v.seat);
+    this.puffsLeft = makeLabel(this, x - 24, y + 16, `${this.v.hookahs[this.v.seat]}`, PAL.gold, 1);
+  }
+
+  private onPuff(from: number) {
+    const img = this.hookahs.get(from);
+    if (img) this.puff(img, this.rel(from) === 0);
+    this.syncHookahs();
+  }
+
+  /** The coal lights up while the water bubbles, then smoke leaves the mouthpiece. */
+  private puff(img: Phaser.GameObjects.Image, mine: boolean) {
+    sfx.bubble(mine);
+    img.setTexture("gift:hookah-lit");
+    this.time.delayedCall(1100, () => img.active && img.setTexture("gift:hookah"));
+    smoke(this, img.x + (HOOKAH_W / 2 - 1.5) * img.scale, img.y - (HOOKAH_H / 2 - 4) * img.scale, mine ? 1 : 0.8, 750);
   }
 
   // ---------- round over ----------
