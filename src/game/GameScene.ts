@@ -1,17 +1,19 @@
 import Phaser from "phaser";
 import { bestMelds, bestPairs } from "../core/analyze";
 import { finishingDiscard, sevenPairs, winningHand } from "../core/classic";
+import { placeInRack } from "../core/rack";
 import type { GameMode } from "../core/match";
 import { isPair, meldValue } from "../core/meld";
 import { OPEN_PAIRS, OPEN_THRESHOLD, PLAYERS } from "../core/okey101";
 import { Tile, faceOf, isWild } from "../core/tile";
 import { handSize, TableView } from "../core/view";
+import { FACE, faceKey } from "./faces";
 import { DEAL_MS } from "../net/protocol";
 import { GIFTS } from "../core/economy";
 import { account } from "./account";
 import { Controller, LocalController, OnlineController } from "./controller";
 import { PAL } from "./palette";
-import { EXTRA_H, GAME_H, HOOKAH_H, HOOKAH_W, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
+import { EXTRA_H, GAME_H, HOOKAH_H, HOOKAH_W, SAFE_TOP, SAFE_BOTTOM, SAFE_LEFT, SAFE_RIGHT, LANDSCAPE, GAME_W, MINI_H, MINI_W, TILE_H, TILE_W, TEXT_RES, labelTexture, oppRackKey, stackKey, labelWidth, panelTexture, RACK_H, RACK_W, RACK_ROWS, rackKey, tableKey, tileKey, tileScale, useTileSkin } from "./textures";
 import { makeButton, makeLabel, fitCamera } from "./ui";
 import { boardKey, recess } from "./shelf";
 import { TileJuice, burst, popIn, popText, ring, shake, smoke, squash } from "./juice";
@@ -79,6 +81,8 @@ const landSeats = () => {
 };
 const BADGE_W = 66;
 const BADGE_H = 44;
+/** Portraits have more room in portrait. */
+const faceScale = () => (LANDSCAPE ? 1 : 1.5);
 let PILE_X = 118;
 let INDICATOR_X = 154;
 /** How far right of the indicator the okey itself is shown. */
@@ -151,6 +155,20 @@ export class GameScene extends Phaser.Scene {
   private meldBounds: { x: number; y: number; w: number; h: number }[] = [];
   private lastRound = 0;
   private errorUntil = -1;
+  /** The rack tile under your finger: updates leave it there. */
+  private heldId: number | null = null;
+  /** Gold ledges under finished sets on your rack, by the tiles in them. */
+  private setMarks = new Map<string, Phaser.GameObjects.Rectangle>();
+  /** Portraits by seat, redrawn on every render. */
+  private faces = new Map<number, Phaser.GameObjects.Image>();
+  /** Turn countdown: when it ends and how long it was, for the bar that drains. */
+  private clock = { end: 0, total: 1, beep: 0 };
+  private timerBar!: Phaser.GameObjects.Rectangle;
+  private timerBack!: Phaser.GameObjects.Rectangle;
+  /** The round-over button and the coins plate under the board. */
+  private nextBtn: ReturnType<typeof makeButton> | null = null;
+  private askedNext = false;
+  private rewardShown = false;
   private indicatorImg!: Phaser.GameObjects.Image;
   /** The okey tile shown beside the indicator. */
   private okeyHint: Phaser.GameObjects.Image[] = [];
@@ -262,6 +280,14 @@ export class GameScene extends Phaser.Scene {
     this.lastRound = data.resume?.lastRound ?? 0;
     this.reported = data.resume?.reported ?? 0;
     this.errorUntil = -1;
+    this.heldId = null;
+    this.setMarks.clear();
+    this.marked = 0;
+    this.faces.clear();
+    this.clock = { end: 0, total: 1, beep: 0 };
+    this.nextBtn = null;
+    this.askedNext = false;
+    this.rewardShown = false;
     this.dealing = false;
     this.pending = null;
     this.oppRacks.clear();
@@ -302,7 +328,17 @@ export class GameScene extends Phaser.Scene {
     this.timerLabel = this.add.image(UI.timer[0]!, UI.timer[1]!, labelTexture(this, " ")).setScale(1 / TEXT_RES).setDepth(5);
 
     // A darker mat ties the pile, indicator and discards together in the middle.
-    this.add.graphics().fillStyle(0x0d2a1e, 0.22).fillRoundedRect(UI.mat[0]!, UI.mat[1]!, UI.mat[2]!, UI.mat[3]!, 12);
+    const mat = this.add.graphics().fillStyle(0x0d2a1e, 0.24).fillRoundedRect(UI.mat[0]!, UI.mat[1]!, UI.mat[2]!, UI.mat[3]!, 8);
+    mat.lineStyle(1, 0xf6ecd2, 0.14).strokeRoundedRect(UI.mat[0]! + 0.5, UI.mat[1]! + 0.5, UI.mat[2]! - 1, UI.mat[3]! - 1, 8);
+    // Each player's discard lands in a shallow tray pressed into the mat.
+    for (const { discard: [x, y] } of SEAT) {
+      const w = TILE_W * BIG + 4;
+      const h = TILE_H * BIG + 4;
+      mat.fillStyle(0x0d2a1e, 0.34).fillRoundedRect(x - w / 2, y - h / 2, w, h, 4);
+      mat.lineStyle(1, 0xf6ecd2, 0.2).strokeRoundedRect(x - w / 2 + 0.5, y - h / 2 + 0.5, w - 1, h - 1, 4);
+    }
+    this.timerBack = this.add.rectangle(0, 0, 10, 4, 0x1b1424).setOrigin(0, 0.5).setDepth(7).setVisible(false);
+    this.timerBar = this.add.rectangle(0, 0, 10, 2, 0xf2c14e).setOrigin(0, 0.5).setDepth(8).setVisible(false);
 
     const TR = TEXT_RES; // tile textures are hi-res: hit areas are in texture pixels
     const pile = this.add.image(PILE_X, MID_Y, "tile-back").setScale(bigScale()).setInteractive({
@@ -343,6 +379,8 @@ export class GameScene extends Phaser.Scene {
       .setDepth(9)
       .setVisible(false);
     this.input.on("dragstart", (p: Phaser.Input.Pointer, obj: TileSprite) => {
+      this.heldId = obj.tileId;
+      this.tweens.killTweensOf(obj);
       obj.setDepth(100);
       this.dragTrail = [{ x: p.worldX, y: p.worldY, t: this.time.now }];
       if (!this.myTurn("discard")) return;
@@ -369,11 +407,22 @@ export class GameScene extends Phaser.Scene {
       this.tweens.killTweensOf(this.dropGlow);
       this.dropGlow.setVisible(false);
       this.rackHint.setVisible(false);
-      this.onDrop(obj, p);
+      this.heldId = null;
+      // Played for you while you held it, when your time ran out.
+      if (obj.active) this.onDrop(obj, p);
     });
 
     this.ctl.onUpdate = (v) => this.update_(v);
-    this.ctl.onError = (msg) => this.say(tMsg(msg), PAL.danger, true);
+    this.ctl.onError = (msg) => {
+      this.say(tMsg(msg), PAL.danger, true);
+      // A refused move changes nothing on the table, so put the tile back ourselves.
+      this.thrown = null;
+      this.wantSlot = null;
+      this.revealNext = false;
+      if (this.v) this.layoutRack();
+    };
+    const offAccount = account.onChange(() => this.showReward());
+    this.events.once("shutdown", offAccount);
     this.ctl.onGone = () => {
       this.say(tr("This game has closed"), PAL.danger, true);
       this.time.delayedCall(1800, () => this.scene.start("menu"));
@@ -437,6 +486,10 @@ export class GameScene extends Phaser.Scene {
       this.lastRound = v.roundNo;
       for (const o of this.overlay) o.destroy();
       this.overlay = [];
+      this.nextBtn = null;
+      this.askedNext = false;
+      this.rewardShown = false;
+      if (v.phase !== "roundOver") account.reward = null;
       this.slots = Array(SLOTS * ROWS).fill(null);
       v.myRack.forEach((t, i) => (this.slots[i] = t.id));
       this.autoSort("melds");
@@ -451,6 +504,8 @@ export class GameScene extends Phaser.Scene {
       this.reported = v.roundNo;
       this.showRoundOver();
     }
+    this.updateNextButton();
+    this.ctl.remember(this.snapshot());
     if (newRound) this.closeSheet();
     else if (this.sheetKind === "discards") this.openDiscards();
     else if (this.sheetKind === "confirm" && !this.canDeclare()) this.closeSheet();
@@ -474,6 +529,7 @@ export class GameScene extends Phaser.Scene {
     const v = this.v;
     if (!this.myTurn()) return;
     if (v.phase === "draw") {
+      this.revealNext = false;
       this.ctl.act({ type: "drawDiscard" });
       if (!this.classic) this.say("Play that tile this turn", PAL.gold, true);
     } else if (v.mustPlayId !== null) this.ctl.act({ type: "undoTake" });
@@ -682,11 +738,7 @@ export class GameScene extends Phaser.Scene {
       const row = cy < (ROW_Y[0]! + ROW_Y[1]! + TILE_H) / 2 ? 0 : 1;
       const col = Phaser.Math.Clamp(Math.round((obj.x - SLOT_X0) / SLOT_DX), 0, SLOTS - 1);
       const to = row * SLOTS + col;
-      const from = this.slots.indexOf(id);
-      if (from >= 0 && to !== from) {
-        this.slots[from] = this.slots[to] ?? null;
-        this.slots[to] = id;
-      }
+      this.slots = placeInRack(this.slots, id, to, SLOTS);
     }
     this.layoutRack();
     this.updateOpenButton();
@@ -701,17 +753,9 @@ export class GameScene extends Phaser.Scene {
       const want = this.wantSlot;
       this.wantSlot = null;
       if (want !== null) {
-        // The slot under your finger, or the free one nearest it (same row first).
-        let best = -1;
-        this.slots.forEach((sid, k) => {
-          if (sid !== null) return;
-          const cost = (k: number) => Math.abs((k % SLOTS) - (want % SLOTS)) + (Math.floor(k / SLOTS) === Math.floor(want / SLOTS) ? 0 : SLOTS);
-          if (best < 0 || cost(k) < cost(best)) best = k;
-        });
-        if (best >= 0) {
-          this.slots[best] = id;
-          continue;
-        }
+        // The slot under your finger; tiles standing there make room.
+        this.slots = placeInRack(this.slots, id, want, SLOTS);
+        if (this.slots.includes(id)) continue;
       }
       const i = this.slots.lastIndexOf(null);
       this.slots[i < 0 ? 0 : i] = id;
@@ -745,8 +789,15 @@ export class GameScene extends Phaser.Scene {
     const rack = [...this.tiles.values()];
     const groups: Tile[][] = [];
     let rest: Tile[];
-    if (kind === "melds") {
-      const plan = bestMelds(rack, okey);
+    // A hand that can go out is laid out the way it goes out, spare tile last.
+    const pairsOnly = !!this.v.declaredPairs?.[this.v.seat];
+    const spare = this.classic ? finishingDiscard(rack, okey, pairsOnly) : undefined;
+    const done = this.classic && !pairsOnly ? winningHand(rack.filter((t) => t !== spare), okey) : null;
+    if (kind === "melds" && done) {
+      groups.push(...done.groups);
+      rest = spare ? [spare] : [];
+    } else if (kind === "melds") {
+      const plan = bestMelds(rack, okey, this.classic ? "tiles" : "points");
       groups.push(...plan.melds);
       rest = plan.leftovers;
     } else {
@@ -804,6 +855,7 @@ export class GameScene extends Phaser.Scene {
       const t = this.tiles.get(id);
       if (!t) return;
       live.add(id);
+      if (id === this.heldId && this.sprites.has(id)) return;
       let s = this.sprites.get(id);
       const [x, y] = this.slotPos(i);
       if (!s) {
@@ -823,8 +875,57 @@ export class GameScene extends Phaser.Scene {
       (s.getData("mark") as Phaser.GameObjects.Image | undefined)?.destroy();
       s.destroy();
       this.sprites.delete(id);
+      if (id === this.heldId) {
+        this.heldId = null;
+        this.tweens.killTweensOf(this.dropGlow);
+        this.dropGlow.setVisible(false);
+        this.rackHint.setVisible(false);
+      }
     }
+    this.markSets();
+    this.ctl.remember(this.snapshot());
   }
+
+  /** Light up the ledge under every finished set on your rack; new ones chime in. */
+  private markSets() {
+    const v = this.v;
+    const okey = v.okey;
+    const pairsOnly = this.classic ? !!v.declaredPairs?.[v.seat] : !!v.openedWithPairs[v.seat];
+    const { melds, pairs } = this.rackGroups();
+    // Pairs only mean something to someone collecting them.
+    const sets = pairsOnly ? pairs : pairs.length >= 4 ? [...melds, ...pairs] : melds;
+    const live = new Set<string>();
+    const chime = this.setMarks.size > 0 || this.marked === v.roundNo;
+    for (const g of sets) {
+      const at = this.slots.indexOf(g[0]!.id);
+      const key = `${at}:${g.map((t) => t.id).join()}`;
+      live.add(key);
+      if (this.setMarks.has(key)) continue;
+      const known = [...this.setMarks.keys()].some((k) => k.split(":")[1] === key.split(":")[1]);
+      const [x, y] = this.slotPos(at);
+      const w = (g.length - 1) * SLOT_DX + TILE_W;
+      const mark = this.add.rectangle(x + w / 2, y + TILE_H + 1.5, w, 3, 0xf2c14e).setDepth(9);
+      this.setMarks.set(key, mark);
+      if (known) continue;
+      mark.setScale(0, 1);
+      this.tweens.add({ targets: mark, scaleX: 1, duration: 220, delay: 80, ease: "Cubic.out" });
+      if (!chime) continue;
+      g.forEach((_, i) => this.time.delayedCall(60 + i * 45, () => sfx.count(i)));
+      for (const t of g) {
+        const s = this.sprites.get(t.id);
+        if (s) this.juice.bump(s, 0.5);
+      }
+      if (g.some((t) => isWild(t, okey))) burst(this, x + w / 2, y + TILE_H, [0xf2c14e, 0xfffaf0], 6, 35);
+    }
+    for (const [k, m] of this.setMarks) {
+      if (live.has(k)) continue;
+      m.destroy();
+      this.setMarks.delete(k);
+    }
+    this.marked = v.roundNo;
+  }
+  /** The round whose sets were last lit, so a fresh deal doesn't chime. */
+  private marked = 0;
 
   private moveMark(s: TileSprite) {
     (s.getData("mark") as Phaser.GameObjects.Image | undefined)?.setPosition(s.x + TILE_W - 5, s.y + 1);
@@ -893,6 +994,11 @@ export class GameScene extends Phaser.Scene {
         badge.setInteractive({ useHandCursor: true });
         badge.on("pointerup", () => this.openGiftPicker(p));
       }
+      const face = add(this.add.image(...this.facePoint(p), faceKey(this, short(v.names[p]!).replace(/^BOT /, ""), v.phase === "roundOver" && v.winner === p)).setScale(faceScale()));
+      face.setAlpha(v.connected[p] ? 1 : 0.45);
+      this.faces.set(p, face);
+      if (turn) this.tweens.add({ targets: face, y: face.y - 2, duration: 320, yoyo: true, repeat: -1, ease: "Sine.inOut" });
+      face.once("destroy", () => this.tweens.killTweensOf(face));
       // Classic racks always hold 14 or 15, so the badge shows no tile count there.
       const pairs = this.classic && !!v.declaredPairs?.[p];
       const sub = !v.connected[p] ? tr("Away") : pairs ? tr("Going pairs") : this.classic ? null : `${handSize(v, p)} tiles`;
@@ -907,7 +1013,6 @@ export class GameScene extends Phaser.Scene {
       const [x, y] = SEAT[this.rel(p)]!.discard;
       const pile = v.discards[p]!;
       const top = pile.at(-1);
-      add(this.add.rectangle(x, y, TILE_W * BIG + 4, TILE_H * BIG + 4, 0x000000, 0.18));
       if (top) {
         add(this.add.image(x, y, tileKey(top.color, top.value, top.falseJoker)).setScale(bigScale()));
       }
@@ -975,20 +1080,26 @@ export class GameScene extends Phaser.Scene {
       x += w + 6;
     });
 
-    if (this.time.now >= this.errorUntil) {
-      let msg: string;
-      if (this.dealing) msg = tr("Dealing…");
-      else if (v.phase === "roundOver") msg = tr("Round over");
-      else if (v.current !== v.seat) msg = tr("{0} is playing", short(v.names[v.current]!));
-      else if (v.phase === "draw") msg = this.takeable() ? tr("Draw: drag a tile to your rack") : tr("Draw: drag or tap the pile");
-      else if (v.mustPlayId !== null) msg = "Play the taken tile or tap it";
-      else if (this.classic && v.canShowIndicator) msg = tr("Tap the indicator to show it");
-      else msg = tr("Drag a tile to drop it");
-      this.say(msg, v.current === v.seat ? PAL.gold : PAL.ivory);
-    }
+    if (this.time.now >= this.errorUntil) this.showStatus();
     this.syncHookahs();
     this.layoutRack();
     this.updateOpenButton();
+  }
+
+  /** The line under the table: whose turn it is and what to do. */
+  private showStatus() {
+    const v = this.v;
+    this.errorUntil = -1;
+    if (this.ctl.offline) return this.say(tMsg("connection lost, retrying"), PAL.danger);
+    let msg: string;
+    if (this.dealing) msg = tr("Dealing…");
+    else if (v.phase === "roundOver") msg = tr("Round over");
+    else if (v.current !== v.seat) msg = tr("{0} is playing", short(v.names[v.current]!));
+    else if (v.phase === "draw") msg = this.takeable() ? tr("Draw: drag a tile to your rack") : tr("Draw: drag or tap the pile");
+    else if (v.mustPlayId !== null) msg = "Play the taken tile or tap it";
+    else if (this.classic && v.canShowIndicator) msg = tr("Tap the indicator to show it");
+    else msg = tr("Drag a tile to drop it");
+    this.say(msg, v.current === v.seat ? PAL.gold : PAL.ivory);
   }
 
   /** "Drop" or "Take" beside a bottom discard: under it in portrait, on its outer side in landscape. */
@@ -1036,11 +1147,36 @@ export class GameScene extends Phaser.Scene {
   }
 
   private tickTimer() {
+    // An error had its moment: go back to saying what to do.
+    if (this.v && !this.dealing && this.errorUntil >= 0 && this.time.now >= this.errorUntil) this.showStatus();
+    this.updateNextButton();
     const d = this.v?.turnDeadline;
-    if (!d || this.v.phase === "roundOver") return this.timerLabel.setVisible(false);
-    const secs = Math.max(0, Math.ceil((d - Date.now()) / 1000));
+    const on = !!d && this.v.phase !== "roundOver" && !this.dealing;
+    this.timerBar.setVisible(on);
+    this.timerBack.setVisible(on);
+    if (!on) return this.timerLabel.setVisible(false);
+    const left = Math.max(0, d - Date.now());
+    const secs = Math.ceil(left / 1000);
     const mine = this.v.current === this.v.seat;
+    // The bar drains under whoever is playing: along their badge, or the top of your rack.
+    if (Math.abs(this.clock.end - d) > 1500) this.clock = { end: d, total: Math.max(1, left), beep: 99 };
+    const [x, y, w] = this.clockSpot();
+    this.timerBack.setPosition(x - 1, y).setSize(w + 2, 4);
+    this.timerBar.setPosition(x, y).setSize(Math.max(0.5, w * Math.min(1, left / this.clock.total)), 2);
+    this.timerBar.setFillStyle(secs <= 10 ? 0xf0716a : 0xf2c14e);
+    if (mine && secs <= 5 && secs > 0 && secs < this.clock.beep) {
+      this.clock.beep = secs;
+      sfx.tick();
+    }
     this.timerLabel.setTexture(labelTexture(this, tr("{0}s", secs), mine && secs <= 10 ? PAL.danger : PAL.ivory)).setVisible(true);
+  }
+
+  /** Where the turn bar goes: left end, height on screen and full width. */
+  private clockSpot(): [number, number, number] {
+    const d = this.rel(this.v.current);
+    if (d === 0) return [RACK_X + 4, LANDSCAPE ? RACK_Y + RACK_H + 2 : RACK_Y - 4, RACK_W - 8]; // the status line is above it in landscape
+    const [x, y] = SEAT[d]!.badge;
+    return [x - BADGE_W / 2 + 4, y + BADGE_H / 2 - 6, BADGE_W - 8];
   }
 
   // ---------- game feel ----------
@@ -1300,6 +1436,8 @@ export class GameScene extends Phaser.Scene {
   private playDeal() {
     const v = this.v;
     this.dealing = true;
+    for (const m of this.setMarks.values()) m.destroy();
+    this.setMarks.clear();
     this.say(tr("Dealing…"), PAL.gold);
     const FLY = 190;
     const FLIP = 220;
@@ -1619,7 +1757,16 @@ export class GameScene extends Phaser.Scene {
     const d = this.rel(p);
     if (d === 0) return [UI.hookah[0]!, UI.hookah[1]!];
     const [x, y] = SEAT[d]!.badge;
-    return d === 2 ? [x + (LANDSCAPE ? -1 : 1) * (BADGE_W / 2 + 14), y] : [x, y + BADGE_H / 2 + 14];
+    if (d === 2) return [x + (LANDSCAPE ? -1 : 1) * (BADGE_W / 2 + 14), y];
+    return LANDSCAPE ? [x + (d === 1 ? -1 : 1) * (BADGE_W / 2 + 14), y] : [x, y + BADGE_H / 2 + FACE * faceScale() + 16];
+  }
+
+  /** A player's portrait: left of the top badge, under the side ones. */
+  private facePoint(p: number): [number, number] {
+    const d = this.rel(p);
+    const [x, y] = SEAT[d]!.badge;
+    if (d === 2) return LANDSCAPE ? [x, y + BADGE_H / 2 + FACE / 2 + 2] : [x - BADGE_W / 2 - (FACE * faceScale()) / 2 - 2, y];
+    return [x, y + BADGE_H / 2 + (FACE * faceScale()) / 2 + 1];
   }
 
   /** Stand a hookah by everyone who has one, and clear away the finished ones. */
@@ -1733,7 +1880,56 @@ export class GameScene extends Phaser.Scene {
       t.x += ox;
       t.y += oy;
     }
-    g.push(makeButton(this, 144 + ox, 319 + dy + oy, 160, next, () => this.ctl.nextRound(), true, 2, "red").setDepth(D + 2));
+    this.nextLabel = next;
+    this.nextBtn = makeButton(this, 144 + ox, 319 + dy + oy, 190, next, () => {
+      this.askedNext = true;
+      this.ctl.nextRound();
+      this.updateNextButton();
+    }, true, 2, "red").setDepth(D + 2) as ReturnType<typeof makeButton>;
+    g.push(this.nextBtn);
+    this.rewardAt = [144 + ox, midY + H / 2 + oy + 15];
+    this.updateNextButton();
+    // After the board has landed.
+    this.time.delayedCall(450, () => this.showReward());
+  }
+
+  private nextLabel = "";
+  private rewardAt: [number, number] = [0, 0];
+
+  /** Online the button counts down to the next round, then shows who is still looking at the scores. */
+  private updateNextButton() {
+    const v = this.v;
+    if (!this.nextBtn?.active || v?.phase !== "roundOver" || !this.ctl.online) return;
+    const secs = v.turnDeadline ? Math.max(0, Math.ceil((v.turnDeadline - Date.now()) / 1000)) : null;
+    const tail = secs === null ? "" : ` · ${tr("{0}s", secs)}`;
+    if (!this.askedNext && !v.ready?.[v.seat]) return this.nextBtn.setLabel(this.nextLabel + tail, true);
+    const people = v.names.flatMap((_, p) => (!v.bots[p] && v.connected[p] ? [p] : []));
+    const ready = people.filter((p) => v.ready?.[p] || p === v.seat).length;
+    this.nextBtn.setLabel(tr("Ready {0}/{1}", ready, people.length) + tail, false);
+  }
+
+  /** What the round earned, on a plate under the board once the server has counted it. */
+  private showReward() {
+    const r = account.reward;
+    if (!r || this.rewardShown || !this.nextBtn?.active || this.v?.phase !== "roundOver") return;
+    this.rewardShown = true;
+    const D = 202;
+    const [x, y] = this.rewardAt;
+    const keep = (o: Phaser.GameObjects.Image, delay: number) => {
+      this.overlay.push(o);
+      popIn(this, o, delay, 0.4);
+    };
+    const text = `+${r.coins}    +${r.xp} XP` + (r.level ? `  ·  ${tr("Level {0}", r.level)}!` : "");
+    const w = labelWidth(text) + 40;
+    keep(this.add.image(x, y, panelTexture(this, w, 24, "#2a1a1e")).setDepth(D), 300);
+    keep(this.add.image(x - w / 2 + 14, y - 1, "coin").setScale(2).setDepth(D + 1), 340);
+    keep(makeLabel(this, x + 8, y - 1, text, PAL.gold).setDepth(D + 1), 340);
+    if (r.level) this.time.delayedCall(500, () => (sfx.score(true), burst(this, x, y, [0xf2c14e, 0xfffaf0, 0xe0803a], 14, 90)));
+    // Landscape has no room left for a second line.
+    if (r.unlocked.length && !LANDSCAPE) {
+      const s = tr("New in the shop: {0}", r.unlocked.map((c) => tr(c.name)).join(", "));
+      keep(makeLabel(this, x, y + 24, s, PAL.ivory, labelWidth(s) > GAME_W - 8 ? 1 : 2).setDepth(D + 1), 500);
+    }
   }
 }
 

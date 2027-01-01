@@ -28,6 +28,8 @@ export class ShopScene extends Phaser.Scene {
     this.bg = this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
     topBar(this, t("Shop"), t("Back"), () => this.scene.start("menu"));
     this.rows = [];
+    // Ask the store again if it gave us nothing last time.
+    if (!this.offers?.length) this.offers = null;
     const tabs: [Tab, string][] = [["tile", t("Tiles")], ["table", t("Tables")], ["rack", t("Racks")], ["coins", t("Coins")]];
     this.tabs = [];
     // Two buttons per tab, one in each tone: the open tab is an ivory tile, the rest are wood.

@@ -5,11 +5,11 @@ import { levelFor, xpForLevel } from "../core/economy";
 import { account } from "./account";
 import { PAL } from "./palette";
 import { GAME_W, panelTexture, tableKey, useTileSkin } from "./textures";
-import { endPausedGame, hasPausedGame, takePausedGame } from "./session";
+import { endPausedGame, findSavedGame, hasPausedGame, hasPausedOnline, takePausedGame } from "./session";
 import { onBack, putAway } from "./back";
 import { t, tMsg } from "./i18n";
 import { LEDGE, type TileFace, board, bottomY, coinCount, grow, makeTile, toast } from "./shelf";
-import { type Button, centerOnTallScreens, fitCamera, makeLabel, topY } from "./ui";
+import { type Button, centerOnTallScreens, fitCamera, makeButton, makeLabel, topY } from "./ui";
 
 /** Tiles on the rack start this far in from the screen edge, with this much between them. */
 const EDGE = 12;
@@ -30,7 +30,9 @@ export class MenuScene extends Phaser.Scene {
     this.add.image(0, centerOnTallScreens(this), tableKey(this, account.profile.equipped.table)).setOrigin(0);
 
     // A game left for the menu, or an online one the app was closed on, gets a shelf of its own on top.
-    const rejoin = hasPausedGame() ? null : account.seat;
+    // A running online game comes before one against bots, which can wait.
+    findSavedGame();
+    const rejoin = hasPausedOnline() ? null : account.seat;
     const unfinished = hasPausedGame() || !!rejoin;
     const bigH = 112 + grow(0.2, 26);
     const smallH = 74 + grow(0.12, 14);
@@ -63,7 +65,7 @@ export class MenuScene extends Phaser.Scene {
         { icon: "bot", label: label(mode), sub: PLAYABLE_MODES.length === 1 ? t("Classic okey") : undefined, tone: unfinished ? "black" : "red" },
         () => this.newGame(mode),
       ]),
-      [{ icon: "people", label: t("Play online"), sub: t("Friends or anyone"), tone: "blue" }, () => (endPausedGame(), this.scene.start("lobby"))],
+      [{ icon: "people", label: t("Play online"), sub: t("Friends or anyone"), tone: "blue" }, () => this.scene.start("lobby")],
     ]);
     const [dailyText, ready] = account.dailyLabel(t("Daily +50"));
     this.daily = this.shelf(top + s2, smallH, [
@@ -76,11 +78,13 @@ export class MenuScene extends Phaser.Scene {
     this.drawHeader();
     const off = [
       account.onChange(() => this.drawHeader()),
-      account.onSeat(() => !hasPausedGame() && account.seat !== rejoin && this.scene.restart()),
+      account.onSeat(() => !hasPausedOnline() && account.seat !== rejoin && this.scene.restart()),
       account.onNotice((m) => toast(this, m, PAL.gold)),
       account.onError((m) => toast(this, tMsg(m), PAL.danger)),
     ];
     account.refresh();
+    // The time left until the next bonus counts down while you look at it.
+    this.time.addEvent({ delay: 15_000, loop: true, callback: () => this.daily.setLabel(...account.dailyLabel(t("Daily +50"))) });
     onBack(this, putAway);
     this.events.once("shutdown", () => off.forEach((fn) => fn()));
   }
@@ -106,6 +110,7 @@ export class MenuScene extends Phaser.Scene {
       this.add.rectangle(62, y - 4, Math.max(1, (62 * into) / need), 6, 0xf2c14e).setOrigin(0, 0.5),
       makeLabel(this, 60, y + 7, account.online ? t("Online") : t("Offline"), account.online ? PAL.white : PAL.hint, 1).setOrigin(0, 0.5),
       ...coinCount(this, p.coins),
+      makeButton(this, 148, y + 1, 30, "?", () => this.scene.start("help", { from: "menu" }), true, 3, "blue"),
     ];
   }
 

@@ -6,10 +6,13 @@ import { DEAL_MS, type ClientMsg, type SeatSummary, type ServerMsg } from "../ne
 import { account } from "./account";
 import { t } from "./i18n";
 import { serverUrl, storedToken } from "./net";
+import type { Resume } from "./session";
 
 /** The game screen talks only to this, so it works the same offline and online. */
 export interface Controller {
   readonly online: boolean;
+  /** Online, but without a connection to the table right now. */
+  readonly offline: boolean;
   view: TableView | null;
   onUpdate: (v: TableView) => void;
   onError: (msg: string) => void;
@@ -21,26 +24,74 @@ export interface Controller {
   pause(): void;
   resume(): void;
   leave(): void;
+  /** Where the player's own tiles stand, whenever that changes. */
+  remember(r: Resume): void;
 }
 
 const BOT_DELAY = 650;
+/** The single player game in progress, so it outlives the app being closed. */
+const SAVE_KEY = "okey.solo";
 
 /** Single player: a local match with 3 bots. */
 export class LocalController implements Controller {
   readonly online = false;
+  readonly offline = false;
   view: TableView | null = null;
   onUpdate: (v: TableView) => void = () => {};
   onError: (msg: string) => void = () => {};
   onGone: () => void = () => {};
   private match: Match;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private names = [t("You"), "Bot 1", "Bot 2", "Bot 3"];
+  private names = [t("You"), "Arda", "İpek", "Cem"];
   /** Bots wait for the dealing animation to finish. */
   private dealUntil = 0;
   private paused = false;
 
-  constructor(mode: GameMode = DEFAULT_MODE) {
-    this.match = new Match(0, undefined, mode);
+  private seatOrder: Resume | null = null;
+  private saving: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(mode: GameMode = DEFAULT_MODE, match?: Match) {
+    this.match = match ?? new Match(0, undefined, mode);
+  }
+
+  /** The game that was going when the app was last closed, paused and ready to carry on. */
+  static saved(): { controller: LocalController; resume: Resume } | null {
+    try {
+      const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null") as { match: unknown; resume?: Resume } | null;
+      const match = s && Match.restore(s.match);
+      if (!match) return null;
+      const controller = new LocalController(match.mode, match);
+      controller.paused = true;
+      controller.emit();
+      const resume = s.resume ?? { slots: [], lastRound: 0, reported: 0 };
+      controller.seatOrder = resume;
+      return { controller, resume };
+    } catch {
+      return null;
+    }
+  }
+
+  remember(r: Resume) {
+    this.seatOrder = r;
+    this.saveSoon();
+  }
+
+  /** Writes the game down shortly, so a burst of changes is written once. */
+  private saveSoon() {
+    this.saving ??= setTimeout(() => this.saveNow(), 150);
+  }
+
+  private saveNow() {
+    if (this.saving) clearTimeout(this.saving);
+    this.saving = null;
+    if (this.match.mode !== "classic") return;
+    try {
+      // A finished game has nothing left to go back to.
+      if (this.match.gameOver) localStorage.removeItem(SAVE_KEY);
+      else localStorage.setItem(SAVE_KEY, JSON.stringify({ match: this.match.save(), resume: this.seatOrder ?? undefined }));
+    } catch {
+      /* storage full or off: the game just isn't kept */
+    }
   }
 
   start() {
@@ -68,6 +119,7 @@ export class LocalController implements Controller {
     this.paused = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.saveNow();
   }
 
   resume() {
@@ -98,6 +150,7 @@ export class LocalController implements Controller {
     };
     this.view = viewFor(this.match.round, 0, seats, this.match.info());
     this.onUpdate(this.view);
+    this.saveSoon();
   }
 }
 
@@ -116,6 +169,10 @@ export interface RoomState {
 /** Online: thin client over the room server, which owns all game state. */
 export class OnlineController implements Controller {
   readonly online = true;
+  get offline() {
+    return !this.closedByUs && (this.ws?.readyState !== WebSocket.OPEN || this.rejoining);
+  }
+  remember() {}
   view: TableView | null = null;
   room: RoomState | null = null;
   onUpdate: (v: TableView) => void = () => {};

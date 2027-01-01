@@ -114,6 +114,7 @@ export class Room {
       this.seats[i]!.conn = null;
       this.seats[i]!.left = left;
     }
+    this.ready.delete(i);
     this.timers.clear(this.emptyTimer);
     if (!this.seats.some((s) => s && !s.bot && s.conn)) {
       this.timers.clear(this.timer);
@@ -125,6 +126,8 @@ export class Room {
       else this.onEmpty(this);
       return;
     }
+    // The others may only have been waiting for them.
+    if (this.startIfReady()) return;
     this.reschedule(i);
     this.broadcast();
   }
@@ -203,7 +206,8 @@ export class Room {
       }
       case "next":
         if (!this.match?.over) return "round not over";
-        this.nextRound();
+        this.ready.add(seat);
+        if (!this.startIfReady()) this.broadcast();
         return null;
       case "puff":
         this.puff(seat);
@@ -211,6 +215,18 @@ export class Room {
       default:
         return null;
     }
+  }
+
+  /** Seats that asked for the next round. */
+  private ready = new Set<number>();
+
+  /** Starts the next round once everyone still at the table has asked for it. */
+  private startIfReady(): boolean {
+    if (!this.match?.over) return false;
+    const waiting = this.seats.some((s, i) => s && !s.bot && s.conn && !this.ready.has(i));
+    if (waiting || this.ready.size === 0) return false;
+    this.nextRound();
+    return true;
   }
 
   private awarded = 0;
@@ -221,7 +237,8 @@ export class Room {
     if (this.awarded === m.roundNo) return;
     this.awarded = m.roundNo;
     this.seats.forEach((s, i) => {
-      if (!s || s.bot) return;
+      // Someone who chose to leave doesn't earn from the bot playing on in their seat.
+      if (!s || s.bot || s.left) return;
       const p = this.store.get(s.token);
       awardRound(p, "online", m.round.winner === i);
       this.store.touch();
@@ -284,6 +301,7 @@ export class Room {
   }
 
   private nextRound(): void {
+    this.ready.clear();
     this.match!.startRound();
     this.dealUntil = this.timers.now() + DEAL_MS;
     this.schedule();
@@ -299,6 +317,7 @@ export class Room {
     if (!m) return;
     if (m.over) {
       this.awardRound();
+      this.deadline = this.timers.now() + NEXT_ROUND_MS;
       this.timer = this.timers.set(() => this.nextRound(), NEXT_ROUND_MS);
       return;
     }
@@ -332,6 +351,7 @@ export class Room {
       // A dropped player keeps their own rack while a bot plays for them.
       rackSkins: this.seats.map((s) => (s && !s.token.startsWith("bot-") ? rackSkinOf(this.store.get(s.token)) : "rack.classic")),
       hookahs: this.seats.map((s) => s?.puffs ?? 0),
+      ready: this.seats.map((_, i) => this.ready.has(i)),
     };
     this.seats.forEach((s, i) => {
       if (!s?.conn) return;

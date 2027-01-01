@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HOOKAH_PUFFS } from "../src/core/economy";
-import { DEAL_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, PUFF_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, TURN_MS, type ServerMsg } from "../src/net/protocol";
+import { DEAL_MS, EMPTY_ROOM_MS, IDLE_TURN_MS, NEXT_ROUND_MS, PUFF_MS, QUICK_MIN_WAIT_MS, QUICK_WAIT_MS, TURN_MS, type ServerMsg } from "../src/net/protocol";
 import { Lobby, Session, Timers } from "./rooms";
 
 /** Manual clock so tests can fast-forward bot turns and timeouts. */
@@ -582,5 +582,42 @@ describe("keeping progress with Google Play Games", () => {
     expect(two.linkGoogle("onur", "bbbbbbbbbbbbbbbb")).toBe("aaaaaaaaaaaaaaaa");
     two.close();
     rmSync(dir, { recursive: true });
+  });
+
+  it("starts the next round once everyone at the table asks, or after the wait", () => {
+    const timers = new FakeTimers();
+    const lobby = new Lobby(timers);
+    const a = client(lobby, "aaaaaaaaaaaaaaaa", "ONUR");
+    a.send({ t: "create" });
+    const code = a.last("room")!.code;
+    const b = client(lobby, "bbbbbbbbbbbbbbbb", "ECE");
+    b.send({ t: "join", code });
+    const c = client(lobby, "cccccccccccccccc", "CAN");
+    c.send({ t: "join", code });
+    a.send({ t: "start" });
+    const match = lobby.get(code)!.match!;
+    const playOut = () => {
+      for (let n = 0; n < 2000 && !match.over; n++) timers.advance(1000);
+      expect(match.over).toBe(true);
+    };
+    playOut();
+    const no = match.roundNo;
+    expect(a.last("state")!.view.turnDeadline).toBeGreaterThan(timers.now());
+    a.send({ t: "next" });
+    expect(match.roundNo).toBe(no);
+    expect(b.last("state")!.view.ready!.filter(Boolean)).toHaveLength(1);
+    b.send({ t: "next" });
+    expect(match.roundNo).toBe(no);
+    // The only one still thinking goes away: no reason to wait.
+    c.send({ t: "leave" });
+    expect(match.roundNo).toBe(no + 1);
+    expect(a.last("state")!.view.ready!.some(Boolean)).toBe(false);
+
+    const coins = lobby.store.get("cccccccccccccccc").coins;
+    playOut();
+    expect(lobby.store.get("cccccccccccccccc").coins).toBe(coins);
+    a.send({ t: "next" });
+    timers.advance(NEXT_ROUND_MS);
+    expect(match.roundNo).toBe(no + 2);
   });
 });

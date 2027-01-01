@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { bestMelds } from "./analyze";
 import { ClassicRound, finishingDiscard, meldCover, sevenPairs, winningHand } from "./classic";
 import { playClassicAiTurn } from "./classicAi";
 import { handSize, viewFor } from "./view";
@@ -38,6 +39,14 @@ describe("classic hands", () => {
   it("rejects an incomplete hand", () => {
     const hand = [...run(C.Blue, 1, 4), ...set(9, C.Red, C.Yellow, C.Black), ...run(C.Black, 11, 13), tile(C.Yellow, 1), ...set(7, C.Red, C.Blue, C.Black)];
     expect(winningHand(hand, okey)).toBeNull();
+  });
+
+  it("sorts by tiles used, not points", () => {
+    // The run 8-9-10 is worth more than K8 in a set of 8s, but strands R8 and B8.
+    const hand = [...run(C.Black, 1, 3), ...set(8, C.Red, C.Blue, C.Black), ...set(9, C.Red, C.Blue, C.Black, C.Yellow), ...run(C.Black, 10, 13)];
+    expect(hand).toHaveLength(14);
+    expect(winningHand(hand, okey)).not.toBeNull();
+    expect(bestMelds(hand, okey, "tiles").leftovers).toHaveLength(0);
   });
 
   it("accepts seven pairs, with a wild completing one", () => {

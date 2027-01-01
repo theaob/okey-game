@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { BootScene } from "./game/BootScene";
+import { HelpScene } from "./game/HelpScene";
 import { GameScene } from "./game/GameScene";
 import { LobbyScene } from "./game/LobbyScene";
 import { MenuScene } from "./game/MenuScene";
@@ -33,7 +34,7 @@ async function boot() {
     pixelArt: true,
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     input: { activePointers: 2 },
-    scene: [BootScene, MenuScene, LobbyScene, ShopScene, SettingsScene, GameScene],
+    scene: [BootScene, MenuScene, LobbyScene, ShopScene, SettingsScene, HelpScene, GameScene],
   });
 
   installJuice(game);

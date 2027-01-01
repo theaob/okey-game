@@ -116,6 +116,10 @@ export const sfx = {
     tone(660, 0.12, { type: "sine", vol: 0.14 });
     tone(990, 0.16, { type: "sine", vol: 0.1, at: 0.07 });
   },
+  /** Your time is almost up. */
+  tick() {
+    tone(1150, 0.04, { type: "square", vol: 0.06 });
+  },
   /** A rejected move. */
   nope() {
     tone(180, 0.1, { type: "square", vol: 0.08, slide: 0.8 });

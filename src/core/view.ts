@@ -14,6 +14,8 @@ export interface TableView {
   rackSkins: string[];
   /** Puffs left on each seat's gifted hookah; 0 for no hookah. */
   hookahs: number[];
+  /** Between online rounds: seats that asked for the next one. Missing from older servers. */
+  ready?: boolean[];
   roundNo: number;
   dealer: number;
   totals: number[];
@@ -42,7 +44,7 @@ export interface TableView {
   tableMelds: TableMeld[];
   /** Set once the round is over. */
   roundScores: number[] | null;
-  /** Epoch ms when the current turn times out (online only). */
+  /** Epoch ms when the current turn times out, or after a round when the next one starts (online only). */
   turnDeadline: number | null;
   /** Classic: a total reached 0, so this game is decided. */
   gameOver: boolean;
@@ -66,6 +68,8 @@ export interface SeatInfo {
   rackSkins?: string[];
   /** Puffs left per seat; none when left out. */
   hookahs?: number[];
+  /** Seats ready for the next round. */
+  ready?: boolean[];
 }
 
 export interface MatchInfo {
@@ -90,6 +94,7 @@ export function viewFor(r: Okey101Round | ClassicRound, seat: number, seats: Sea
     connected: [...seats.connected],
     rackSkins: seats.names.map((_, i) => seats.rackSkins?.[i] ?? "rack.classic"),
     hookahs: seats.names.map((_, i) => seats.hookahs?.[i] ?? 0),
+    ...(seats.ready ? { ready: [...seats.ready] } : {}),
     ...clone(match),
     indicator: clone(r.indicator),
     okey: clone(r.okey),
