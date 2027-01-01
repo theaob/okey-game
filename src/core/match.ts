@@ -31,6 +31,16 @@ export const GAME_MODES: GameMode[] = ["101", "classic"];
 export const PLAYABLE_MODES: GameMode[] = ["classic"];
 export const DEFAULT_MODE: GameMode = "classic";
 
+/** A classic game written down between sessions. */
+export interface SavedMatch {
+  v: 1;
+  dealer: number;
+  roundNo: number;
+  totals: number[];
+  roundScores: number[] | null;
+  round: Partial<ClassicRound> & Pick<ClassicRound, "mode" | "racks" | "discards" | "pile" | "indicator" | "okey" | "dealer">;
+}
+
 const fail = (error: string): Result => ({ ok: false, error });
 
 /**
@@ -75,6 +85,30 @@ export class Match {
       mode: this.mode, roundNo: this.roundNo, dealer: this.dealer, totals: [...this.totals],
       roundScores: this.roundScores, turnDeadline, gameOver: this.gameOver,
     };
+  }
+
+  /** Everything needed to carry on with a classic game later, as plain JSON. */
+  save(): SavedMatch {
+    const { dealer, roundNo, totals, roundScores } = this;
+    return { v: 1, dealer, roundNo, totals, roundScores, round: { ...(this.round as ClassicRound) } };
+  }
+
+  /** The game save() wrote down, or null when it can't be read (damaged, or from another version). */
+  static restore(saved: unknown): Match | null {
+    const s = saved as SavedMatch | null;
+    const r = s?.round;
+    if (s?.v !== 1 || r?.mode !== "classic" || !r.indicator || !r.okey) return null;
+    const piles = [r.racks, r.discards, [r.pile]];
+    if (!piles.every((p) => Array.isArray(p) && p.every(Array.isArray)) || r.racks.length !== PLAYERS || r.discards.length !== PLAYERS) return null;
+    // All 106 tiles are somewhere, each once; the indicator lies apart from the rest.
+    const ids = [...piles.flat(2), r.indicator].map((t) => t?.id);
+    if (ids.length !== 106 || new Set(ids).size !== 106 || s.totals?.length !== PLAYERS) return null;
+    const m = new Match(s.dealer, undefined, "classic");
+    m.roundNo = s.roundNo;
+    m.totals = s.totals;
+    m.roundScores = s.roundScores;
+    m.round = Object.assign(new ClassicRound(r.dealer), r);
+    return m;
   }
 
   get over(): boolean {

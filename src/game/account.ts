@@ -1,8 +1,11 @@
-import { Profile, REWARDS, dailyWait, equipItem, normalizeProfile } from "../core/economy";
+import { COSMETICS, type CosmeticItem, Profile, REWARDS, dailyWait, equipItem, isEarned, levelFor, normalizeProfile } from "../core/economy";
 import type { ClientMsg, ServerMsg } from "../net/protocol";
 import { t } from "./i18n";
 import { playGamesAvailable, playGamesCode } from "./playGames";
 import { serverUrl, storedToken } from "./net";
+
+/** What a finished round brought in. */
+export type Reward = { coins: number; xp: number; /** The new level, if it went up. */ level?: number; unlocked: CosmeticItem[] };
 
 type Pending = { product: string; token: string };
 
@@ -13,6 +16,8 @@ type Pending = { product: string; token: string };
 class Account {
   profile: Profile = this.load();
   online = false;
+  /** From the last round played; the table clears it when a round starts. */
+  reward: Reward | null = null;
   private ws: WebSocket | null = null;
   private listeners = new Set<(p: Profile) => void>();
   /** Code of an online game that still has our seat, to offer going back to it. */
@@ -160,7 +165,18 @@ class Account {
 
   /** Profile updates that arrive on a room connection. */
   applyProfile(p: Profile) {
+    const before = this.profile;
     this.profile = normalizeProfile(p);
+    const now = this.profile;
+    if (now.rounds === before.rounds + 1) {
+      const level = levelFor(now.xp);
+      this.reward = {
+        coins: now.coins - before.coins,
+        xp: now.xp - before.xp,
+        level: level > levelFor(before.xp) ? level : undefined,
+        unlocked: COSMETICS.filter((c) => isEarned(now, c) && !isEarned(before, c)),
+      };
+    }
     this.save();
     this.emit();
   }
@@ -186,9 +202,7 @@ class Account {
     if (m.t === "profile") {
       const claimed = this.claiming && m.profile.lastDaily > this.profile.lastDaily;
       if (claimed) this.claiming = false;
-      this.profile = normalizeProfile(m.profile);
-      this.save();
-      this.emit();
+      this.applyProfile(m.profile);
       if (claimed) for (const fn of this.noticeListeners) fn(t("Daily bonus: +{0} coins", REWARDS.daily));
     } else if (m.t === "seat") {
       // The server may not have heard yet that we left.

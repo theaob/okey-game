@@ -5,6 +5,7 @@ import { PAL } from "./palette";
 import { account } from "./account";
 import { GAME_W, TEXT_RES, labelWidth, tableKey, tileScale } from "./textures";
 import { onBack } from "./back";
+import { endPausedGame, hasPausedOnline } from "./session";
 import { t, tMsg } from "./i18n";
 import { clean, domInput } from "./input";
 import { BOARD_W, LEDGE, board, letterTileKey, makeTile, recess, tileFaceKey, topBar } from "./shelf";
@@ -95,6 +96,8 @@ export class LobbyScene extends Phaser.Scene {
     for (const o of this.entry) o.destroy();
     this.entry = [];
     this.say(quick ? t("Finding a table...") : t("Connecting..."));
+    // The server gives a player one table at a time; a game against bots waits until we have one.
+    if (hasPausedOnline()) endPausedGame();
     const ctl = new OnlineController(name);
     this.ctl = ctl;
     ctl.onError = (m) => {
@@ -111,6 +114,7 @@ export class LobbyScene extends Phaser.Scene {
       // Game has started: hand the connection to the table.
       ctl.onUpdate = () => {};
       ctl.onRoom = () => {};
+      endPausedGame();
       this.scene.start("game", { controller: ctl });
     };
     ctl.connect();

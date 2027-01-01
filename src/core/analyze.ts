@@ -16,11 +16,12 @@ export interface Plan {
 }
 
 /**
- * Find the disjoint melds that give the most points from a rack.
+ * Find the disjoint melds that give the most points from a rack, or with most = "tiles"
+ * the ones that use the most tiles (points only break ties), which is what classic needs.
  * Exhaustive search, branching on the lowest remaining tile, which stays
  * fast for 22-tile racks.
  */
-export function bestMelds(rack: Tile[], okey: Face): Plan {
+export function bestMelds(rack: Tile[], okey: Face, most: "points" | "tiles" = "points"): Plan {
   const wilds = rack.filter((t) => isWild(t, okey));
   const byKey = new Map<string, Tile[]>();
   for (const t of rack) {
@@ -83,6 +84,7 @@ export function bestMelds(rack: Tile[], okey: Face): Plan {
   let wildsLeft = wilds.length;
   let budget = 200000; // safety cap on search nodes
 
+  const worth = (c: Candidate) => c.value + (most === "tiles" ? c.keys.length * 1000 : 0);
   const dfs = (idx: number, value: number) => {
     if (--budget < 0) return;
     while (idx < order.length && counts.get(order[idx]!)! === 0) idx++;
@@ -99,7 +101,7 @@ export function bestMelds(rack: Tile[], okey: Face): Plan {
       for (const x of cand.keys) if (x) counts.set(x, counts.get(x)! - 1);
       wildsLeft -= need;
       chosen.push(cand);
-      dfs(idx, value + cand.value);
+      dfs(idx, value + worth(cand));
       chosen.pop();
       wildsLeft += need;
       for (const x of cand.keys) if (x) counts.set(x, counts.get(x)! + 1);
@@ -118,7 +120,7 @@ export function bestMelds(rack: Tile[], okey: Face): Plan {
   const used = new Set(melds.flat());
   return {
     melds: melds.filter((m) => meldValue(m, okey) >= 0),
-    value: bestValue,
+    value: best.reduce((s, c) => s + c.value, 0),
     leftovers: rack.filter((t) => !used.has(t)),
   };
 }
